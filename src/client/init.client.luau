@@ -18,6 +18,8 @@ local touchThrottle = 0
 local pilotCameraActive = false
 local prevMinZoom = player.CameraMinZoomDistance
 local prevMaxZoom = player.CameraMaxZoomDistance
+local sHoldTimer = 0
+local birdseyeActive = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -119,6 +121,36 @@ local function isPiloting(): boolean
 	end
 
 	return seatPart.Name == "PilotSeat"
+end
+
+local function getPilotBody(): BasePart?
+	local character = player.Character
+	if not character then
+		return nil
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return nil
+	end
+
+	local seatPart = humanoid.SeatPart
+	if not seatPart or not seatPart:IsA("Seat") or seatPart.Name ~= "PilotSeat" then
+		return nil
+	end
+
+	local model = seatPart.Parent
+	if model and model:IsA("Model") then
+		if model.PrimaryPart then
+			return model.PrimaryPart
+		end
+		local bodyPart = model:FindFirstChild("Body")
+		if bodyPart and bodyPart:IsA("BasePart") then
+			return bodyPart
+		end
+	end
+
+	return nil
 end
 
 ContextActionService:BindActionAtPriority(
@@ -271,7 +303,7 @@ statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffRead
 	end
 end)
 
-RunService.RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function(dt)
 	local piloting = isPiloting()
 	hud.Visible = piloting
 
@@ -287,10 +319,39 @@ RunService.RenderStepped:Connect(function()
 		player.CameraMinZoomDistance = prevMinZoom
 		player.CameraMaxZoomDistance = prevMaxZoom
 		camera.CameraType = Enum.CameraType.Custom
+		sHoldTimer = 0
+		birdseyeActive = false
 	end
 
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
 	local sendRoll = UserInputService.TouchEnabled and roll or keyRoll
 	local sendThrottle = UserInputService.TouchEnabled and touchThrottle or keyThrottle
+
+	if pilotCameraActive then
+		local holdingSOnly = sendPitch > 0.85 and math.abs(sendRoll) < 0.12
+		if holdingSOnly then
+			sHoldTimer += dt
+		else
+			sHoldTimer = 0
+		end
+
+		local shouldBirdseye = sHoldTimer >= 1
+		if shouldBirdseye and not birdseyeActive then
+			birdseyeActive = true
+			camera.CameraType = Enum.CameraType.Scriptable
+		elseif (not shouldBirdseye) and birdseyeActive then
+			birdseyeActive = false
+			camera.CameraType = Enum.CameraType.Follow
+		end
+
+		if birdseyeActive then
+			local body = getPilotBody()
+			if body then
+				local eyePos = body.Position + Vector3.new(0, 62, 0)
+				camera.CFrame = CFrame.lookAt(eyePos, body.Position, body.CFrame.LookVector)
+			end
+		end
+	end
+
 	controlEvent:FireServer(sendPitch, sendRoll, sendThrottle)
 end)

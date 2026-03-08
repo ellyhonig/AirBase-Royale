@@ -99,7 +99,7 @@ local refueling = false
 
 local HALF_HEIGHT = body.Size.Y * 0.5
 local INPUT_SMOOTHING = 8
-local TAKEOFF_SPEED = 16
+local TAKEOFF_SPEED = 25
 local MAX_GROUND_SPEED = 65
 local MAX_REVERSE_SPEED = 22
 local GROUND_ACCEL = 48
