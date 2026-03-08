@@ -30,7 +30,6 @@ local maneuverReady = false
 local inWaterState = false
 local swimStateCooldown = 0
 local lockedTargetId: string? = nil
-local touchLiftoffReady = false
 
 local AUTOAIM_CONE_LENGTH = 220
 local AUTOAIM_CONE_ANGLE_DEG = 18
@@ -320,7 +319,7 @@ local fDownBtn = makeTouchHoldButton(touchFlightFrame, "Down", "Dive", 0.2, 0.34
 local fUpBtn = makeTouchHoldButton(touchFlightFrame, "Up", "Pull Up", 0.2, 0.82)
 
 local function recomputeTouchAxes()
-	if touchLiftoffReady then
+	if not groundedState then
 		pitch = 0
 		if touchFlightButtons.up then
 			pitch += 1
@@ -397,7 +396,7 @@ end)
 local function updateTouchModeUi(piloting: boolean)
 	local visible = UserInputService.TouchEnabled and piloting
 	touchButtonsContainer.Visible = visible
-	local showFlight = visible and touchLiftoffReady
+	local showFlight = visible and (not groundedState)
 	touchFlightFrame.Visible = showFlight
 	touchGroundFrame.Visible = visible and (not showFlight)
 end
@@ -1089,7 +1088,6 @@ statusEvent.OnClientEvent:Connect(function(
 	groundedState = groundedValue == true
 	maneuverReady = maneuverReadyValue == true
 	lockedTargetId = if typeof(lockedTargetIdValue) == "string" then lockedTargetIdValue else nil
-	touchLiftoffReady = liftoffReady == true
 	recomputeTouchAxes()
 	updateTouchModeUi(isPiloting())
 	local speedNum = math.floor((speedValue or 0) + 0.5)
