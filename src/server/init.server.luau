@@ -100,7 +100,9 @@ local HALF_HEIGHT = body.Size.Y * 0.5
 local INPUT_SMOOTHING = 8
 local TAKEOFF_SPEED = 16
 local MAX_GROUND_SPEED = 65
+local MAX_REVERSE_SPEED = 22
 local GROUND_ACCEL = 48
+local GROUND_REVERSE_ACCEL = 34
 local GROUND_DRAG = 8
 local STEER_RATE = math.rad(72)
 local MAX_VISUAL_BANK = math.rad(45)
@@ -230,14 +232,21 @@ RunService.Heartbeat:Connect(function(dt)
 	local canThrottle = throttleInput > 0.01 and fuel > 0
 	refueling = false
 	if grounded then
-		if canThrottle then
+		local reverseCommand = pitchInput > 0.2
+		if reverseCommand then
+			speed = math.max(-MAX_REVERSE_SPEED, speed - GROUND_REVERSE_ACCEL * dt)
+		elseif canThrottle then
 			speed = math.min(MAX_GROUND_SPEED, speed + GROUND_ACCEL * dt)
 			fuel = math.max(0, fuel - FUEL_BURN_PER_SECOND * dt)
-		else
+		elseif speed > 0 then
 			speed = math.max(0, speed - GROUND_DRAG * dt)
+		elseif speed < 0 then
+			speed = math.min(0, speed + GROUND_DRAG * dt)
+		else
+			speed = 0
 		end
 
-		local steerScale = 0.2 + 0.8 * math.clamp(speed / MAX_GROUND_SPEED, 0, 1)
+		local steerScale = 0.2 + 0.8 * math.clamp(math.abs(speed) / MAX_GROUND_SPEED, 0, 1)
 		yaw += steerInput * STEER_RATE * steerScale * dt
 
 		local forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
@@ -253,7 +262,7 @@ RunService.Heartbeat:Connect(function(dt)
 			fuel = math.min(MAX_FUEL, fuel + REFUEL_PER_SECOND * dt)
 		end
 
-		if speed >= TAKEOFF_SPEED and pitchInput > 0.2 then
+		if speed >= TAKEOFF_SPEED and canThrottle then
 			grounded = false
 			verticalSpeed = 4
 			pitchAngle = math.rad(6)
