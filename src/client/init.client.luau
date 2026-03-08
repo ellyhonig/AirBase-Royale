@@ -57,6 +57,9 @@ local mouseFireHeld = false
 local birdseyeReleasePending = false
 local birdseyeReleaseTimer = 0
 local planeHealthBars: { [BasePart]: BillboardGui } = {}
+local siloHealthBars: { [BasePart]: BillboardGui } = {}
+local BUILDING_BAR_SHOW_DISTANCE = 235
+local BUILDING_BAR_HIT_SHOW_TIME = 1.2
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -415,6 +418,54 @@ local function updatePlaneHealthBars()
 	end
 end
 
+local function isSiloPart(part: Instance): boolean
+	if not part:IsA("BasePart") then
+		return false
+	end
+	local n = part.Name
+	return n == "BlackSilo" or n == "RedSilo" or n == "SilverSilo"
+end
+
+local function getIslandPartFromSilo(silo: BasePart): BasePart?
+	local model = silo:FindFirstAncestorOfClass("Model")
+	if not model then
+		return nil
+	end
+	local island = model:FindFirstChild("Island")
+	if island and island:IsA("BasePart") then
+		return island
+	end
+	return nil
+end
+
+local function createSiloBar(silo: BasePart): BillboardGui
+	local b = Instance.new("BillboardGui")
+	b.Name = "SiloHealthBar"
+	b.Size = UDim2.new(0, 96, 0, 14)
+	b.StudsOffset = Vector3.new(0, 21, 0)
+	b.AlwaysOnTop = true
+	b.MaxDistance = 1800
+	b.Adornee = silo
+	b.Enabled = true
+	b.Parent = gui
+
+	local back = Instance.new("Frame")
+	back.Name = "Back"
+	back.Size = UDim2.fromScale(1, 1)
+	back.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+	back.BorderSizePixel = 0
+	back.Parent = b
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(120, 235, 150)
+	fill.BorderSizePixel = 0
+	fill.Parent = back
+
+	return b
+end
+
 local function getCharacterHumanoidAndRoot(): (Humanoid?, BasePart?)
 	local character = player.Character
 	if not character then
@@ -426,6 +477,79 @@ local function getCharacterHumanoidAndRoot(): (Humanoid?, BasePart?)
 		return humanoid, root
 	end
 	return humanoid, nil
+end
+
+local function updateBuildingIndicators()
+	local _, root = getCharacterHumanoidAndRoot()
+	local cameraPos = camera and camera.CFrame.Position or nil
+	local now = workspace:GetServerTimeNow()
+	local seen: { [BasePart]: boolean } = {}
+
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if isSiloPart(inst) then
+			local silo = inst :: BasePart
+			seen[silo] = true
+			local island = getIslandPartFromSilo(silo)
+			local supplyAttrValue = silo:GetAttribute("SupplyAttr")
+			local supplyAttr = if typeof(supplyAttrValue) == "string" then (supplyAttrValue :: string) else ""
+			local maxSupply = tonumber(silo:GetAttribute("MaxSupply")) or 1
+			if supplyAttr == "" then
+				if silo.Name == "BlackSilo" then
+					supplyAttr = "FuelSupply"
+					maxSupply = 300
+				elseif silo.Name == "RedSilo" then
+					supplyAttr = "BombSupply"
+					maxSupply = 15
+				elseif silo.Name == "SilverSilo" then
+					supplyAttr = "BulletSupply"
+					maxSupply = 150
+				end
+			end
+			local currentSupply = 0
+			if island and supplyAttr ~= "" then
+				currentSupply = tonumber(island:GetAttribute(supplyAttr)) or 0
+			end
+			currentSupply = math.max(0, currentSupply)
+			local ratio = math.clamp(currentSupply / math.max(1, maxSupply), 0, 1)
+			local bar = siloHealthBars[silo]
+			if not bar or not bar.Parent then
+				bar = createSiloBar(silo)
+				siloHealthBars[silo] = bar
+			end
+			local dist = math.huge
+			if root then
+				dist = (root.Position - silo.Position).Magnitude
+			elseif cameraPos then
+				dist = (cameraPos - silo.Position).Magnitude
+			end
+			local lastHit = tonumber(silo:GetAttribute("LastHitAt")) or 0
+			local recentlyHit = (now - lastHit) <= BUILDING_BAR_HIT_SHOW_TIME
+			local ownerUserId = tonumber(silo:GetAttribute("OwnerUserId")) or 0
+			local isOwnSilo = ownerUserId == player.UserId
+			bar.Enabled = isOwnSilo or (dist <= BUILDING_BAR_SHOW_DISTANCE) or recentlyHit
+			local back = bar:FindFirstChild("Back")
+			local fill = back and back:FindFirstChild("Fill")
+			if fill and fill:IsA("Frame") then
+				fill.Size = UDim2.fromScale(ratio, 1)
+				if ratio > 0.55 then
+					fill.BackgroundColor3 = Color3.fromRGB(120, 235, 150)
+				elseif ratio > 0.25 then
+					fill.BackgroundColor3 = Color3.fromRGB(235, 190, 80)
+				else
+					fill.BackgroundColor3 = Color3.fromRGB(230, 90, 90)
+				end
+			end
+		end
+	end
+
+	for silo, bar in pairs(siloHealthBars) do
+		if (not seen[silo]) or (not silo.Parent) then
+			if bar and bar.Parent then
+				bar:Destroy()
+			end
+			siloHealthBars[silo] = nil
+		end
+	end
 end
 
 local function ensureDebugCone()
@@ -854,7 +978,6 @@ RunService.RenderStepped:Connect(function(dt)
 
 	local piloting = isPiloting()
 	hud.Visible = piloting
-	updatePlaneHealthBars()
 
 	if piloting and not pilotCameraActive then
 		pilotCameraActive = true
@@ -880,6 +1003,15 @@ RunService.RenderStepped:Connect(function(dt)
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
 	local sendRoll = UserInputService.TouchEnabled and roll or keyRoll
 	local sendThrottle = UserInputService.TouchEnabled and touchThrottle or keyThrottle
+
+	controlEvent:FireServer(sendPitch, sendRoll, sendThrottle)
+
+	-- Never allow HUD/indicator rendering faults to break control loop.
+	local okPlaneBars = pcall(updatePlaneHealthBars)
+	local okBuilding = pcall(updateBuildingIndicators)
+	if not okPlaneBars or not okBuilding then
+		-- Fail-open: keep flight controls functional even if UI path errors.
+	end
 
 	if piloting and mouseFireHeld and DEBUG_MODES[debugModeIndex] == "Cone" then
 		local now = os.clock()
@@ -970,8 +1102,6 @@ RunService.RenderStepped:Connect(function(dt)
 			camera.CameraType = Enum.CameraType.Follow
 		end
 	end
-
-	controlEvent:FireServer(sendPitch, sendRoll, sendThrottle)
 
 	local pilotBody = getPilotBody()
 	if piloting and pilotBody then
