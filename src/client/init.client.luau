@@ -47,6 +47,7 @@ local bombRing: { BasePart } = {}
 local lastCombatFire = 0
 local GUN_CLICK_COOLDOWN = 0.08
 local BOMB_CLICK_COOLDOWN = 0.25
+local mouseFireHeld = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -510,6 +511,9 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				combatEvent:FireServer("gun")
 			end
 		end
+		if mode == "Cone" then
+			mouseFireHeld = true
+		end
 		return
 	end
 
@@ -540,6 +544,9 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		mouseFireHeld = false
+	end
 	if input.KeyCode == Enum.KeyCode.Space then
 		keyThrottle = 0
 	end
@@ -609,11 +616,20 @@ RunService.RenderStepped:Connect(function(dt)
 		wHoldTimer = 0
 		birdseyeActive = false
 		preBirdCameraCFrame = nil
+		mouseFireHeld = false
 	end
 
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
 	local sendRoll = UserInputService.TouchEnabled and roll or keyRoll
 	local sendThrottle = UserInputService.TouchEnabled and touchThrottle or keyThrottle
+
+	if piloting and mouseFireHeld and DEBUG_MODES[debugModeIndex] == "Cone" then
+		local now = os.clock()
+		if now - lastCombatFire >= GUN_CLICK_COOLDOWN then
+			lastCombatFire = now
+			combatEvent:FireServer("gun")
+		end
+	end
 
 	if pilotCameraActive then
 		local holdingSOnlyWithGas = sendPitch > 0.85 and math.abs(sendRoll) < 0.12 and sendThrottle > 0.1

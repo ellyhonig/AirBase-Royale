@@ -81,6 +81,9 @@ local GUN_RANGE = 600
 local BOMB_DROP_COOLDOWN = 0.6
 local BOMB_BLAST_RADIUS = 20
 local BOMB_DAMAGE = 45
+local GUN_SOUND_ID = "rbxassetid://2920959"
+local BOMB_DROP_SOUND_ID = "rbxassetid://9118823106"
+local BOMB_EXPLODE_SOUND_ID = "rbxassetid://138186576"
 
 local ISLAND_SIZE = Vector3.new(130, 10, 130)
 local ISLAND_SPACING = 450
@@ -473,6 +476,32 @@ local function createImpactFx(position: Vector3, color: Color3, scale: number, l
 	Debris:AddItem(p, lifetime)
 end
 
+local function playSoundAt(position: Vector3, soundId: string, volume: number, playbackSpeed: number?, rollOffMaxDistance: number?)
+	local anchor = Instance.new("Part")
+	anchor.Name = "SfxAnchor"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanTouch = false
+	anchor.CanQuery = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.5, 0.5, 0.5)
+	anchor.Position = position
+	anchor.Parent = workspace
+
+	local s = Instance.new("Sound")
+	s.SoundId = soundId
+	s.Volume = volume
+	s.RollOffMode = Enum.RollOffMode.Inverse
+	s.RollOffMaxDistance = rollOffMaxDistance or 220
+	if playbackSpeed then
+		s.PlaybackSpeed = playbackSpeed
+	end
+	s.Parent = anchor
+	s:Play()
+
+	Debris:AddItem(anchor, math.max(1.2, (s.TimeLength > 0 and s.TimeLength + 0.3 or 2)))
+end
+
 local function getAutoAimTarget(state: PlaneState, origin: Vector3, forward: Vector3): BasePart?
 	local bestRoot: BasePart? = nil
 	local bestDot = AUTOAIM_CONE_COS
@@ -540,10 +569,19 @@ local function fireGun(state: PlaneState)
 
 	createTracer(origin, endPos, Color3.fromRGB(255, 245, 120))
 	createImpactFx(origin, Color3.fromRGB(255, 230, 90), 0.9, 0.06)
+	playSoundAt(origin, GUN_SOUND_ID, 0.3, 1.1, 170)
 end
 
 local function doBombExplosion(position: Vector3)
+	local explosion = Instance.new("Explosion")
+	explosion.Position = position
+	explosion.BlastRadius = 10
+	explosion.BlastPressure = 0
+	explosion.DestroyJointRadiusPercent = 0
+	explosion.ExplosionType = Enum.ExplosionType.NoCraters
+	explosion.Parent = workspace
 	createImpactFx(position, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
+	playSoundAt(position, BOMB_EXPLODE_SOUND_ID, 0.9, 1, 320)
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local parts = workspace:GetPartBoundsInRadius(position, BOMB_BLAST_RADIUS, params)
@@ -583,6 +621,7 @@ local function dropBomb(state: PlaneState)
 	bomb.AssemblyLinearVelocity = body.AssemblyLinearVelocity + body.CFrame.LookVector * 8
 	bomb:SetAttribute("SpawnClock", now)
 	bomb:SetAttribute("OwnerUserId", state.player.UserId)
+	playSoundAt(bomb.Position, BOMB_DROP_SOUND_ID, 0.4, 0.92, 150)
 
 	local exploded = false
 	local function explodeAt(pos: Vector3)
