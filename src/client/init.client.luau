@@ -124,7 +124,7 @@ local function isPiloting(): boolean
 		return false
 	end
 
-	return seatPart.Name == "PilotSeat"
+	return seatPart.Name == "PilotSeat" and seatPart:GetAttribute("OwnerUserId") == player.UserId
 end
 
 local function getPilotBody(): BasePart?
@@ -140,6 +140,9 @@ local function getPilotBody(): BasePart?
 
 	local seatPart = humanoid.SeatPart
 	if not seatPart or not seatPart:IsA("Seat") or seatPart.Name ~= "PilotSeat" then
+		return nil
+	end
+	if seatPart:GetAttribute("OwnerUserId") ~= player.UserId then
 		return nil
 	end
 

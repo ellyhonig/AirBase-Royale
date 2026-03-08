@@ -1,3 +1,4 @@
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -15,92 +16,22 @@ if not statusEvent then
 	statusEvent.Parent = ReplicatedStorage
 end
 
-local planeModel = Instance.new("Model")
-planeModel.Name = "StarterPlane"
-planeModel.Parent = workspace
+local ocean = workspace:FindFirstChild("Ocean")
+if not ocean then
+	ocean = Instance.new("Part")
+	ocean.Name = "Ocean"
+	ocean.Anchored = true
+	ocean.Size = Vector3.new(8000, 1, 8000)
+	ocean.Position = Vector3.new(0, 0, 0)
+	ocean.TopSurface = Enum.SurfaceType.Smooth
+	ocean.BottomSurface = Enum.SurfaceType.Smooth
+	ocean.Material = Enum.Material.Glass
+	ocean.Color = Color3.fromRGB(45, 120, 190)
+	ocean.Transparency = 0.3
+	ocean.CanCollide = true
+	ocean.Parent = workspace
+end
 
-local body = Instance.new("Part")
-body.Name = "Body"
-body.Size = Vector3.new(7, 2, 18)
-body.Color = Color3.fromRGB(70, 70, 70)
-body.TopSurface = Enum.SurfaceType.Smooth
-body.BottomSurface = Enum.SurfaceType.Smooth
-body.CanCollide = true
-body.Anchored = true
-body.Position = Vector3.new(30, 6, 0)
-body.Parent = planeModel
-
-local wing = Instance.new("Part")
-wing.Name = "Wing"
-wing.Size = Vector3.new(18, 1, 4)
-wing.Color = Color3.fromRGB(85, 85, 85)
-wing.TopSurface = Enum.SurfaceType.Smooth
-wing.BottomSurface = Enum.SurfaceType.Smooth
-wing.Anchored = true
-wing.CanCollide = false
-wing.CanTouch = false
-wing.CanQuery = false
-wing.Massless = true
-wing.CastShadow = false
-wing.CFrame = body.CFrame
-wing.Parent = planeModel
-
-local seat = Instance.new("Seat")
-seat.Name = "PilotSeat"
-seat.Size = Vector3.new(2, 1, 2)
-seat.CFrame = body.CFrame * CFrame.new(0, 2, 0)
-seat.CanCollide = false
-seat.Anchored = true
-seat.Parent = planeModel
-
-local weld = Instance.new("WeldConstraint")
-weld.Part0 = body
-weld.Part1 = seat
-weld.Parent = body
-
-planeModel.PrimaryPart = body
-
-local prompt = Instance.new("ProximityPrompt")
-prompt.ActionText = "Enter Plane"
-prompt.ObjectText = "Square Plane"
-prompt.HoldDuration = 0
-prompt.MaxActivationDistance = 10
-prompt.Parent = body
-
-local refuelZone = Instance.new("Part")
-refuelZone.Name = "RefuelZone"
-refuelZone.Size = Vector3.new(26, 0.2, 26)
-refuelZone.Position = Vector3.new(55, 0.1, 0)
-refuelZone.Anchored = true
-refuelZone.CanCollide = false
-refuelZone.CanTouch = false
-refuelZone.CanQuery = false
-refuelZone.Material = Enum.Material.Neon
-refuelZone.Color = Color3.fromRGB(70, 255, 90)
-refuelZone.Transparency = 0.55
-refuelZone.Parent = workspace
-
-local pilotPlayer: Player? = nil
-local steerInput = 0
-local targetSteerInput = 0
-local pitchInput = 0
-local targetPitchInput = 0
-local throttleInput = 0
-local speed = 0
-local yaw = 0
-local pitchAngle = 0
-local gForceLiftCharge = 0
-local gForceDiveCharge = 0
-local verticalSpeed = 0
-local visualBank = 0
-local statusTick = 0
-local fuel = 100
-local grounded = true
-local refueling = false
-local airborneTime = 0
-local maneuverReady = false
-
-local HALF_HEIGHT = body.Size.Y * 0.5
 local INPUT_SMOOTHING = 8
 local TAKEOFF_SPEED = 25
 local MAX_GROUND_SPEED = 65
@@ -116,7 +47,6 @@ local AIR_DRAG = 4.5
 local AIR_MIN_SPEED = 10
 local AIR_MAX_SPEED = 95
 local AIR_TURN_RATE = math.rad(40)
-local PITCH_RESPONSE = math.rad(42)
 local NORMAL_MAX_PITCH_UP = math.rad(25)
 local POWERED_MAX_PITCH_UP = math.rad(85)
 local MAX_DIVE_PITCH = math.rad(25)
@@ -136,88 +66,373 @@ local FUEL_BURN_PER_SECOND = 2 -- 100 / 50s hold
 local REFUEL_SECONDS_FULL = 10
 local REFUEL_PER_SECOND = MAX_FUEL / REFUEL_SECONDS_FULL
 
-local raycastParams = RaycastParams.new()
-raycastParams.FilterType = Enum.RaycastFilterType.Exclude
-raycastParams.FilterDescendantsInstances = { planeModel }
+local ISLAND_SIZE = Vector3.new(130, 10, 130)
+local ISLAND_SPACING = 450
+local ISLAND_START = Vector3.new(300, 5, 0)
 
-local function refreshRaycastFilter()
-	local exclude = { planeModel }
-	if pilotPlayer and pilotPlayer.Character then
-		table.insert(exclude, pilotPlayer.Character)
-	end
-	raycastParams.FilterDescendantsInstances = exclude
+type PlaneState = {
+	player: Player,
+	slot: number,
+	islandModel: Model,
+	island: BasePart,
+	spawnPoint: SpawnLocation,
+	refuelZone: BasePart,
+	model: Model,
+	body: BasePart,
+	seat: Seat,
+	prompt: ProximityPrompt,
+	raycastParams: RaycastParams,
+	steerInput: number,
+	targetSteerInput: number,
+	pitchInput: number,
+	targetPitchInput: number,
+	throttleInput: number,
+	speed: number,
+	yaw: number,
+	pitchAngle: number,
+	gForceLiftCharge: number,
+	gForceDiveCharge: number,
+	verticalSpeed: number,
+	visualBank: number,
+	statusTick: number,
+	fuel: number,
+	grounded: boolean,
+	refueling: boolean,
+	airborneTime: number,
+	maneuverReady: boolean,
+	charConn: RBXScriptConnection?,
+}
+
+local statesByPlayer: { [Player]: PlaneState } = {}
+local nextSlot = 0
+
+local function getSlotPosition(slot: number): Vector3
+	local col = slot % 4
+	local row = math.floor(slot / 4)
+	return ISLAND_START + Vector3.new(col * ISLAND_SPACING, 0, row * ISLAND_SPACING)
 end
 
-local function getGroundY(worldPos: Vector3): number
-	refreshRaycastFilter()
-	local result = workspace:Raycast(worldPos + Vector3.new(0, 60, 0), Vector3.new(0, -500, 0), raycastParams)
+local function getGroundY(state: PlaneState, worldPos: Vector3): number
+	local exclude = { state.model }
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			table.insert(exclude, plr.Character)
+		end
+	end
+	state.raycastParams.FilterDescendantsInstances = exclude
+	local result = workspace:Raycast(worldPos + Vector3.new(0, 60, 0), Vector3.new(0, -500, 0), state.raycastParams)
 	return result and result.Position.Y or 0
 end
 
-local function isInRefuelZone(worldPos: Vector3): boolean
-	local localPos = refuelZone.CFrame:PointToObjectSpace(worldPos)
-	return math.abs(localPos.X) <= (refuelZone.Size.X * 0.5) and math.abs(localPos.Z) <= (refuelZone.Size.Z * 0.5)
+local function isInRefuelZone(state: PlaneState, worldPos: Vector3): boolean
+	local localPos = state.refuelZone.CFrame:PointToObjectSpace(worldPos)
+	return math.abs(localPos.X) <= (state.refuelZone.Size.X * 0.5) and math.abs(localPos.Z) <= (state.refuelZone.Size.Z * 0.5)
 end
 
-local function resetGroundState()
-	steerInput = 0
-	targetSteerInput = 0
-	pitchInput = 0
-	targetPitchInput = 0
-	throttleInput = 0
-	speed = 0
-	pitchAngle = 0
-	gForceLiftCharge = 0
-	gForceDiveCharge = 0
-	verticalSpeed = 0
-	visualBank = 0
-	grounded = true
-	refueling = false
-	airborneTime = 0
-	local look = body.CFrame.LookVector
-	yaw = math.atan2(look.X, -look.Z)
+local function resetGroundState(state: PlaneState)
+	state.steerInput = 0
+	state.targetSteerInput = 0
+	state.pitchInput = 0
+	state.targetPitchInput = 0
+	state.throttleInput = 0
+	state.speed = 0
+	state.pitchAngle = 0
+	state.gForceLiftCharge = 0
+	state.gForceDiveCharge = 0
+	state.verticalSpeed = 0
+	state.visualBank = 0
+	state.grounded = true
+	state.refueling = false
+	state.airborneTime = 0
+	state.maneuverReady = false
 
-	local groundY = getGroundY(body.Position)
-	local position = Vector3.new(body.Position.X, groundY + HALF_HEIGHT, body.Position.Z)
-	local forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
-	planeModel:PivotTo(CFrame.lookAt(position, position + forward, Vector3.yAxis))
+	local look = state.body.CFrame.LookVector
+	state.yaw = math.atan2(look.X, -look.Z)
+
+	local halfHeight = state.body.Size.Y * 0.5
+	local groundY = getGroundY(state, state.body.Position)
+	local position = Vector3.new(state.body.Position.X, groundY + halfHeight, state.body.Position.Z)
+	local forward = Vector3.new(math.sin(state.yaw), 0, -math.cos(state.yaw))
+	state.model:PivotTo(CFrame.lookAt(position, position + forward, Vector3.yAxis))
 end
 
-prompt.Triggered:Connect(function(player)
-	local character = player.Character
+local function isPilotingOwnPlane(state: PlaneState): boolean
+	local character = state.player.Character
 	if not character then
-		return
+		return false
 	end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not humanoid or seat.Occupant then
+	if not humanoid then
+		return false
+	end
+	return state.seat.Occupant == humanoid
+end
+
+local function createIslandAndPlane(player: Player, slot: number): PlaneState
+	local islandCenter = getSlotPosition(slot)
+
+	local islandModel = Instance.new("Model")
+	islandModel.Name = player.Name .. "_Island"
+	islandModel.Parent = workspace
+
+	local island = Instance.new("Part")
+	island.Name = "Island"
+	island.Anchored = true
+	island.Size = ISLAND_SIZE
+	island.Position = islandCenter
+	island.TopSurface = Enum.SurfaceType.Smooth
+	island.BottomSurface = Enum.SurfaceType.Smooth
+	island.Material = Enum.Material.Slate
+	island.Color = Color3.fromRGB(92, 132, 88)
+	island.Parent = islandModel
+
+	local function addShoreRamp(name: string, size: Vector3, position: Vector3, rotation: Vector3)
+		local ramp = Instance.new("Part")
+		ramp.Name = name
+		ramp.Anchored = true
+		ramp.Size = size
+		ramp.TopSurface = Enum.SurfaceType.Smooth
+		ramp.BottomSurface = Enum.SurfaceType.Smooth
+		ramp.Material = Enum.Material.Sand
+		ramp.Color = Color3.fromRGB(189, 176, 130)
+		ramp.CFrame = CFrame.new(position) * CFrame.Angles(math.rad(rotation.X), math.rad(rotation.Y), math.rad(rotation.Z))
+		ramp.Parent = islandModel
+	end
+
+	local topY = islandCenter.Y + ISLAND_SIZE.Y * 0.5
+	local shoreDepth = 46
+	local shoreHeight = 6
+	local shoreAngle = 11.5
+	local shoreCenterY = topY - math.sin(math.rad(shoreAngle)) * (shoreDepth * 0.5)
+	local shoreInset = (shoreDepth * 0.5) - 2
+
+	addShoreRamp(
+		"NorthShore",
+		Vector3.new(ISLAND_SIZE.X + 12, shoreHeight, shoreDepth),
+		islandCenter + Vector3.new(0, shoreCenterY - islandCenter.Y, -(ISLAND_SIZE.Z * 0.5) - shoreInset),
+		Vector3.new(shoreAngle, 0, 0)
+	)
+	addShoreRamp(
+		"SouthShore",
+		Vector3.new(ISLAND_SIZE.X + 12, shoreHeight, shoreDepth),
+		islandCenter + Vector3.new(0, shoreCenterY - islandCenter.Y, (ISLAND_SIZE.Z * 0.5) + shoreInset),
+		Vector3.new(-shoreAngle, 0, 0)
+	)
+	addShoreRamp(
+		"WestShore",
+		Vector3.new(shoreDepth, shoreHeight, ISLAND_SIZE.Z + 12),
+		islandCenter + Vector3.new(-(ISLAND_SIZE.X * 0.5) - shoreInset, shoreCenterY - islandCenter.Y, 0),
+		Vector3.new(0, 0, shoreAngle)
+	)
+	addShoreRamp(
+		"EastShore",
+		Vector3.new(shoreDepth, shoreHeight, ISLAND_SIZE.Z + 12),
+		islandCenter + Vector3.new((ISLAND_SIZE.X * 0.5) + shoreInset, shoreCenterY - islandCenter.Y, 0),
+		Vector3.new(0, 0, -shoreAngle)
+	)
+
+	local spawnPoint = Instance.new("SpawnLocation")
+	spawnPoint.Name = "SpawnPoint"
+	spawnPoint.Neutral = true
+	spawnPoint.Anchored = true
+	spawnPoint.Size = Vector3.new(8, 1, 8)
+	spawnPoint.CanCollide = false
+	spawnPoint.Transparency = 0.25
+	spawnPoint.Material = Enum.Material.Neon
+	spawnPoint.Color = Color3.fromRGB(255, 235, 120)
+	spawnPoint.Position = islandCenter + Vector3.new(0, ISLAND_SIZE.Y * 0.5 + 1.5, 0)
+	spawnPoint.Parent = islandModel
+
+	local refuelZone = Instance.new("Part")
+	refuelZone.Name = "RefuelZone"
+	refuelZone.Size = Vector3.new(26, 0.2, 26)
+	refuelZone.Position = islandCenter + Vector3.new(52, ISLAND_SIZE.Y * 0.5 + 0.1, 8)
+	refuelZone.Anchored = true
+	refuelZone.CanCollide = false
+	refuelZone.CanTouch = false
+	refuelZone.CanQuery = false
+	refuelZone.Material = Enum.Material.Neon
+	refuelZone.Color = Color3.fromRGB(70, 255, 90)
+	refuelZone.Transparency = 0.55
+	refuelZone.Parent = islandModel
+
+	local planeModel = Instance.new("Model")
+	planeModel.Name = player.Name .. "_Plane"
+	planeModel.Parent = workspace
+
+	local body = Instance.new("Part")
+	body.Name = "Body"
+	body.Size = Vector3.new(7, 2, 18)
+	body.Color = Color3.fromRGB(70, 70, 70)
+	body.TopSurface = Enum.SurfaceType.Smooth
+	body.BottomSurface = Enum.SurfaceType.Smooth
+	body.CanCollide = true
+	body.Anchored = true
+	body.Position = islandCenter + Vector3.new(0, ISLAND_SIZE.Y * 0.5 + 1, 0)
+	body.Parent = planeModel
+
+	local wing = Instance.new("Part")
+	wing.Name = "Wing"
+	wing.Size = Vector3.new(18, 1, 4)
+	wing.Color = Color3.fromRGB(85, 85, 85)
+	wing.TopSurface = Enum.SurfaceType.Smooth
+	wing.BottomSurface = Enum.SurfaceType.Smooth
+	wing.Anchored = true
+	wing.CanCollide = false
+	wing.CanTouch = false
+	wing.CanQuery = false
+	wing.Massless = true
+	wing.CastShadow = false
+	wing.CFrame = body.CFrame
+	wing.Parent = planeModel
+
+	local seat = Instance.new("Seat")
+	seat.Name = "PilotSeat"
+	seat.Size = Vector3.new(2, 1, 2)
+	seat.CFrame = body.CFrame * CFrame.new(0, 2, 0)
+	seat.CanCollide = false
+	seat.Anchored = true
+	seat:SetAttribute("OwnerUserId", player.UserId)
+	seat.Parent = planeModel
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = body
+	weld.Part1 = seat
+	weld.Parent = body
+
+	planeModel.PrimaryPart = body
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Enter Plane"
+	prompt.ObjectText = player.Name .. "'s Plane"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
+	prompt.Parent = body
+
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+	raycastParams.FilterDescendantsInstances = { planeModel }
+
+	local state: PlaneState = {
+		player = player,
+		slot = slot,
+		islandModel = islandModel,
+		island = island,
+		spawnPoint = spawnPoint,
+		refuelZone = refuelZone,
+		model = planeModel,
+		body = body,
+		seat = seat,
+		prompt = prompt,
+		raycastParams = raycastParams,
+		steerInput = 0,
+		targetSteerInput = 0,
+		pitchInput = 0,
+		targetPitchInput = 0,
+		throttleInput = 0,
+		speed = 0,
+		yaw = 0,
+		pitchAngle = 0,
+		gForceLiftCharge = 0,
+		gForceDiveCharge = 0,
+		verticalSpeed = 0,
+		visualBank = 0,
+		statusTick = 0,
+		fuel = MAX_FUEL,
+		grounded = true,
+		refueling = false,
+		airborneTime = 0,
+		maneuverReady = false,
+		charConn = nil,
+	}
+
+	prompt.Triggered:Connect(function(triggerPlayer)
+		if triggerPlayer ~= player then
+			return
+		end
+		local character = player.Character
+		if not character then
+			return
+		end
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if not humanoid or seat.Occupant then
+			return
+		end
+		seat:Sit(humanoid)
+	end)
+
+	seat:GetPropertyChangedSignal("Occupant"):Connect(function()
+		if seat.Occupant then
+			resetGroundState(state)
+			return
+		end
+		statusEvent:FireClient(player, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, true, false, false)
+		resetGroundState(state)
+	end)
+
+	resetGroundState(state)
+
+	state.charConn = player.CharacterAdded:Connect(function(character)
+		task.defer(function()
+			local hrp = character:FindFirstChild("HumanoidRootPart") or character:WaitForChild("HumanoidRootPart", 5)
+			if hrp and hrp:IsA("BasePart") and statesByPlayer[player] == state then
+				hrp.CFrame = state.spawnPoint.CFrame + Vector3.new(0, 3, 0)
+			end
+		end)
+	end)
+
+	if player.Character then
+		local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			hrp.CFrame = state.spawnPoint.CFrame + Vector3.new(0, 3, 0)
+		end
+	end
+
+	return state
+end
+
+local function addPlayer(player: Player)
+	local slot = nextSlot
+	nextSlot += 1
+	local state = createIslandAndPlane(player, slot)
+	statesByPlayer[player] = state
+end
+
+local function removePlayer(player: Player)
+	local state = statesByPlayer[player]
+	if not state then
 		return
 	end
-
-	seat:Sit(humanoid)
-	pilotPlayer = player
-end)
-
-seat:GetPropertyChangedSignal("Occupant"):Connect(function()
-	if seat.Occupant then
-		resetGroundState()
-		return
+	if state.model then
+		state.model:Destroy()
 	end
-
-	if pilotPlayer then
-		statusEvent:FireClient(pilotPlayer, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, true, false, false)
+	if state.islandModel then
+		state.islandModel:Destroy()
 	end
+	if state.charConn then
+		state.charConn:Disconnect()
+	end
+	statesByPlayer[player] = nil
+end
 
-	pilotPlayer = nil
-	resetGroundState()
-end)
+Players.PlayerAdded:Connect(addPlayer)
+Players.PlayerRemoving:Connect(removePlayer)
+for _, player in ipairs(Players:GetPlayers()) do
+	addPlayer(player)
+end
 
 controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, action)
-	if player ~= pilotPlayer then
+	local state = statesByPlayer[player]
+	if not state then
+		return
+	end
+
+	if not isPilotingOwnPlane(state) then
 		return
 	end
 
 	if action == "eject" then
-		local humanoid = seat.Occupant
+		local humanoid = state.seat.Occupant
 		if humanoid then
 			humanoid.Sit = false
 			humanoid.Jump = true
@@ -225,171 +440,192 @@ controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, actio
 		return
 	end
 
-	targetPitchInput = math.clamp(tonumber(pitch) or 0, -1, 1)
-	targetSteerInput = math.clamp(tonumber(roll) or 0, -1, 1)
-	throttleInput = math.clamp(tonumber(throttle) or 0, 0, 1)
+	state.targetPitchInput = math.clamp(tonumber(pitch) or 0, -1, 1)
+	state.targetSteerInput = math.clamp(tonumber(roll) or 0, -1, 1)
+	state.throttleInput = math.clamp(tonumber(throttle) or 0, 0, 1)
 end)
 
-resetGroundState()
-
 RunService.Heartbeat:Connect(function(dt)
-	if not seat.Occupant then
-		return
-	end
+	for _, state in pairs(statesByPlayer) do
+		if not state.seat.Occupant then
+			continue
+		end
 
-	local alpha = math.min(1, dt * INPUT_SMOOTHING)
-	steerInput += (targetSteerInput - steerInput) * alpha
-	pitchInput += (targetPitchInput - pitchInput) * alpha
+		if not isPilotingOwnPlane(state) then
+			local occupant = state.seat.Occupant
+			if occupant then
+				occupant.Sit = false
+			end
+			continue
+		end
 
-	if grounded then
-		visualBank = 0
-	else
-		local targetVisualBank = -steerInput * MAX_VISUAL_BANK
-		visualBank += (targetVisualBank - visualBank) * math.min(1, dt * BANK_SMOOTHING)
-	end
+		local alpha = math.min(1, dt * INPUT_SMOOTHING)
+		state.steerInput += (state.targetSteerInput - state.steerInput) * alpha
+		state.pitchInput += (state.targetPitchInput - state.pitchInput) * alpha
 
-	local canThrottle = throttleInput > 0.01 and fuel > 0
-	refueling = false
-	if grounded then
-		maneuverReady = false
-		local forwardCommand = pitchInput < -0.2
-		local reverseCommand = pitchInput > 0.2
-		if canThrottle then
-			speed = math.min(MAX_GROUND_SPEED, speed + GROUND_ACCEL * dt)
-			fuel = math.max(0, fuel - FUEL_BURN_PER_SECOND * dt)
-		elseif reverseCommand then
-			speed = math.max(-MAX_REVERSE_SPEED, speed - GROUND_REVERSE_ACCEL * dt)
-		elseif forwardCommand then
-			speed = math.min(TAXI_W_MAX_SPEED, speed + (GROUND_ACCEL * 0.22) * dt)
-		elseif speed > 0 then
-			speed = math.max(0, speed - GROUND_DRAG * dt)
-		elseif speed < 0 then
-			speed = math.min(0, speed + GROUND_DRAG * dt)
+		if state.grounded then
+			state.visualBank = 0
 		else
-			speed = 0
+			local targetVisualBank = -state.steerInput * MAX_VISUAL_BANK
+			state.visualBank += (targetVisualBank - state.visualBank) * math.min(1, dt * BANK_SMOOTHING)
 		end
 
-		local steerScale = 0.2 + 0.8 * math.clamp(math.abs(speed) / MAX_GROUND_SPEED, 0, 1)
-		yaw += steerInput * STEER_RATE * steerScale * dt
+		local canThrottle = state.throttleInput > 0.01 and state.fuel > 0
+		state.refueling = false
 
-		local forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
-		local position = body.Position + forward * speed * dt
-		local groundY = getGroundY(position)
-		position = Vector3.new(position.X, groundY + HALF_HEIGHT, position.Z)
-		local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
-		planeModel:PivotTo(baseCFrame * CFrame.Angles(0, 0, visualBank))
-
-		local canRefuelHere = speed < 4 and isInRefuelZone(position) and fuel < MAX_FUEL
-		if canRefuelHere then
-			refueling = true
-			fuel = math.min(MAX_FUEL, fuel + REFUEL_PER_SECOND * dt)
-		end
-
-		if speed >= TAKEOFF_SPEED and canThrottle then
-			grounded = false
-			verticalSpeed = 4
-			pitchAngle = math.rad(6)
-		end
-	else
-		airborneTime += dt
-		if canThrottle then
-			speed = math.min(AIR_MAX_SPEED, speed + AIR_ACCEL * dt)
-			fuel = math.max(0, fuel - FUEL_BURN_PER_SECOND * dt)
-		else
-			speed = math.max(AIR_MIN_SPEED, speed - AIR_DRAG * dt)
-		end
-
-		local effectivePitchInput = pitchInput
-		if airborneTime < TAKEOFF_PITCHDOWN_LOCKOUT and effectivePitchInput < 0 then
-			effectivePitchInput = 0
-		end
-
-		local currentGroundY = getGroundY(body.Position)
-		local heightAboveGround = body.Position.Y - (currentGroundY + HALF_HEIGHT)
-		local canManeuver = heightAboveGround >= MIN_MANEUVER_HEIGHT
-		maneuverReady = canManeuver
-		local effectiveSteerInput = canManeuver and steerInput or 0
-		if not canManeuver and effectivePitchInput < 0 then
-			effectivePitchInput = 0
-		end
-
-		local speedRatio = math.clamp(speed / AIR_MAX_SPEED, 0, 1)
-		yaw += effectiveSteerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
-
-		local liftEngaged = canThrottle and effectivePitchInput > 0.1 and speed >= TAKEOFF_SPEED
-		if liftEngaged then
-			gForceLiftCharge = math.min(1, gForceLiftCharge + (dt / GFORCE_BUILD_TIME))
-		else
-			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
-		end
-
-		local straightDive = effectivePitchInput < -0.1 and math.abs(effectiveSteerInput) < 0.15 and speed >= TAKEOFF_SPEED
-		local diveEngaged = straightDive
-		if diveEngaged then
-			gForceDiveCharge = math.min(1, gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
-		else
-			gForceDiveCharge = math.max(0, gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
-		end
-
-		local effectiveMaxPitchUp = NORMAL_MAX_PITCH_UP + (POWERED_MAX_PITCH_UP - NORMAL_MAX_PITCH_UP) * gForceLiftCharge
-		local effectiveMaxDivePitch = MAX_DIVE_PITCH + (MAX_DIVEBOMB_PITCH - MAX_DIVE_PITCH) * gForceDiveCharge
-
-		if speed < TAKEOFF_SPEED then
-			pitchAngle += (0 - pitchAngle) * math.min(1, dt * 3.5)
-			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
-			gForceDiveCharge = math.max(0, gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
-			verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - speed / TAKEOFF_SPEED)) * dt
-		else
-			local targetPitch = 0
-			if effectivePitchInput >= 0 then
-				targetPitch = effectivePitchInput * effectiveMaxPitchUp
+		if state.grounded then
+			state.maneuverReady = false
+			local forwardCommand = state.pitchInput < -0.2
+			local reverseCommand = state.pitchInput > 0.2
+			if canThrottle then
+				state.speed = math.min(MAX_GROUND_SPEED, state.speed + GROUND_ACCEL * dt)
+				state.fuel = math.max(0, state.fuel - FUEL_BURN_PER_SECOND * dt)
+			elseif reverseCommand then
+				state.speed = math.max(-MAX_REVERSE_SPEED, state.speed - GROUND_REVERSE_ACCEL * dt)
+			elseif forwardCommand then
+				state.speed = math.min(TAXI_W_MAX_SPEED, state.speed + (GROUND_ACCEL * 0.22) * dt)
+			elseif state.speed > 0 then
+				state.speed = math.max(0, state.speed - GROUND_DRAG * dt)
+			elseif state.speed < 0 then
+				state.speed = math.min(0, state.speed + GROUND_DRAG * dt)
 			else
-				-- Only straight W gets deep divebomb; W+A/D keeps normal dive control.
-				local diveLimit = straightDive and effectiveMaxDivePitch or MAX_DIVE_PITCH
-				targetPitch = effectivePitchInput * diveLimit
+				state.speed = 0
 			end
-			targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
-			pitchAngle += (targetPitch - pitchAngle) * math.min(1, dt * 3)
-			if effectivePitchInput >= 0 then
-				verticalSpeed += effectivePitchInput * CLIMB_ACCEL * speedRatio * dt
+
+			local steerScale = 0.2 + 0.8 * math.clamp(math.abs(state.speed) / MAX_GROUND_SPEED, 0, 1)
+			state.yaw += state.steerInput * STEER_RATE * steerScale * dt
+
+			local forward = Vector3.new(math.sin(state.yaw), 0, -math.cos(state.yaw))
+			local position = state.body.Position + forward * state.speed * dt
+			local groundY = getGroundY(state, position)
+			local halfHeight = state.body.Size.Y * 0.5
+			position = Vector3.new(position.X, groundY + halfHeight, position.Z)
+			local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
+			state.model:PivotTo(baseCFrame)
+
+			local canRefuelHere = state.speed < 4 and isInRefuelZone(state, position) and state.fuel < MAX_FUEL
+			if canRefuelHere then
+				state.refueling = true
+				state.fuel = math.min(MAX_FUEL, state.fuel + REFUEL_PER_SECOND * dt)
+			end
+
+			if state.speed >= TAKEOFF_SPEED and canThrottle then
+				state.grounded = false
+				state.verticalSpeed = 4
+				state.pitchAngle = math.rad(6)
+				state.airborneTime = 0
+			end
+		else
+			state.airborneTime += dt
+			if canThrottle then
+				state.speed = math.min(AIR_MAX_SPEED, state.speed + AIR_ACCEL * dt)
+				state.fuel = math.max(0, state.fuel - FUEL_BURN_PER_SECOND * dt)
 			else
-				verticalSpeed += effectivePitchInput * DIVE_ACCEL * dt
+				state.speed = math.max(AIR_MIN_SPEED, state.speed - AIR_DRAG * dt)
 			end
-			if not canThrottle then
-				verticalSpeed -= GLIDE_SINK * dt
+
+			local effectivePitchInput = state.pitchInput
+			if state.airborneTime < TAKEOFF_PITCHDOWN_LOCKOUT and effectivePitchInput < 0 then
+				effectivePitchInput = 0
 			end
+
+			local currentGroundY = getGroundY(state, state.body.Position)
+			local halfHeight = state.body.Size.Y * 0.5
+			local heightAboveGround = state.body.Position.Y - (currentGroundY + halfHeight)
+			local canManeuver = heightAboveGround >= MIN_MANEUVER_HEIGHT
+			state.maneuverReady = canManeuver
+			local effectiveSteerInput = canManeuver and state.steerInput or 0
+			if not canManeuver and effectivePitchInput < 0 then
+				effectivePitchInput = 0
+			end
+
+			local speedRatio = math.clamp(state.speed / AIR_MAX_SPEED, 0, 1)
+			state.yaw += effectiveSteerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
+
+			local liftEngaged = canThrottle and effectivePitchInput > 0.1 and state.speed >= TAKEOFF_SPEED
+			if liftEngaged then
+				state.gForceLiftCharge = math.min(1, state.gForceLiftCharge + (dt / GFORCE_BUILD_TIME))
+			else
+				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
+			end
+
+			local straightDive = effectivePitchInput < -0.1 and math.abs(effectiveSteerInput) < 0.15 and state.speed >= TAKEOFF_SPEED
+			if straightDive then
+				state.gForceDiveCharge = math.min(1, state.gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
+			else
+				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
+			end
+
+			local effectiveMaxPitchUp = NORMAL_MAX_PITCH_UP + (POWERED_MAX_PITCH_UP - NORMAL_MAX_PITCH_UP) * state.gForceLiftCharge
+			local effectiveMaxDivePitch = MAX_DIVE_PITCH + (MAX_DIVEBOMB_PITCH - MAX_DIVE_PITCH) * state.gForceDiveCharge
+
+			if state.speed < TAKEOFF_SPEED then
+				state.pitchAngle += (0 - state.pitchAngle) * math.min(1, dt * 3.5)
+				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
+				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
+				state.verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - state.speed / TAKEOFF_SPEED)) * dt
+			else
+				local targetPitch = 0
+				if effectivePitchInput >= 0 then
+					targetPitch = effectivePitchInput * effectiveMaxPitchUp
+				else
+					local diveLimit = straightDive and effectiveMaxDivePitch or MAX_DIVE_PITCH
+					targetPitch = effectivePitchInput * diveLimit
+				end
+				targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
+				state.pitchAngle += (targetPitch - state.pitchAngle) * math.min(1, dt * 3)
+				if effectivePitchInput >= 0 then
+					state.verticalSpeed += effectivePitchInput * CLIMB_ACCEL * speedRatio * dt
+				else
+					state.verticalSpeed += effectivePitchInput * DIVE_ACCEL * dt
+				end
+				if not canThrottle then
+					state.verticalSpeed -= GLIDE_SINK * dt
+				end
+			end
+
+			state.verticalSpeed = math.clamp(state.verticalSpeed, -26, 16)
+
+			local forward = Vector3.new(
+				math.sin(state.yaw) * math.cos(state.pitchAngle),
+				math.sin(state.pitchAngle),
+				-math.cos(state.yaw) * math.cos(state.pitchAngle)
+			).Unit
+
+			local position = state.body.Position + forward * state.speed * dt + Vector3.new(0, state.verticalSpeed * dt, 0)
+			local groundY = getGroundY(state, position)
+			local minY = groundY + halfHeight
+			if position.Y <= minY then
+				position = Vector3.new(position.X, minY, position.Z)
+				state.grounded = true
+				state.pitchAngle = 0
+				state.verticalSpeed = 0
+				state.airborneTime = 0
+				state.maneuverReady = false
+				state.speed = math.max(0, state.speed - LANDING_FRICTION * dt)
+				forward = Vector3.new(math.sin(state.yaw), 0, -math.cos(state.yaw))
+			end
+
+			local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
+			local rollVisual = canManeuver and state.visualBank or 0
+			state.model:PivotTo(baseCFrame * CFrame.Angles(0, 0, rollVisual))
 		end
 
-		verticalSpeed = math.clamp(verticalSpeed, -26, 16)
-
-		local forward = Vector3.new(
-			math.sin(yaw) * math.cos(pitchAngle),
-			math.sin(pitchAngle),
-			-math.cos(yaw) * math.cos(pitchAngle)
-		).Unit
-
-		local position = body.Position + forward * speed * dt + Vector3.new(0, verticalSpeed * dt, 0)
-		local groundY = getGroundY(position)
-		local minY = groundY + HALF_HEIGHT
-		if position.Y <= minY then
-			position = Vector3.new(position.X, minY, position.Z)
-			grounded = true
-			pitchAngle = 0
-			verticalSpeed = 0
-			airborneTime = 0
-			speed = math.max(0, speed - LANDING_FRICTION * dt)
-			forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
+		local liftoffReady = state.speed >= TAKEOFF_SPEED
+		state.statusTick += dt
+		if state.statusTick >= 0.1 then
+			state.statusTick = 0
+			statusEvent:FireClient(
+				state.player,
+				state.speed,
+				TAKEOFF_SPEED,
+				liftoffReady,
+				state.fuel,
+				MAX_FUEL,
+				state.grounded,
+				state.refueling,
+				state.maneuverReady
+			)
 		end
-
-		local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
-		local rollVisual = canManeuver and visualBank or 0
-		planeModel:PivotTo(baseCFrame * CFrame.Angles(0, 0, rollVisual))
-	end
-
-	local liftoffReady = speed >= TAKEOFF_SPEED
-	statusTick += dt
-	if pilotPlayer and statusTick >= 0.1 then
-		statusTick = 0
-		statusEvent:FireClient(pilotPlayer, speed, TAKEOFF_SPEED, liftoffReady, fuel, MAX_FUEL, grounded, refueling, maneuverReady)
 	end
 end)
