@@ -168,6 +168,14 @@ local function isPilotingOwnPlane(state: PlaneState): boolean
 	return state.seat.Occupant == humanoid
 end
 
+local function updatePromptAction(state: PlaneState)
+	if isPilotingOwnPlane(state) then
+		state.prompt.ActionText = "Exit Plane"
+	else
+		state.prompt.ActionText = "Enter Plane"
+	end
+end
+
 local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	local islandCenter = getSlotPosition(slot)
 
@@ -268,7 +276,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = islandCenter + Vector3.new(0, ISLAND_SIZE.Y * 0.5 + 1, 0)
+	body.Position = islandCenter + Vector3.new(34, ISLAND_SIZE.Y * 0.5 + 1, -6)
 	body.Parent = planeModel
 
 	local wing = Instance.new("Part")
@@ -355,22 +363,38 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 			return
 		end
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
-		if not humanoid or seat.Occupant then
+		if not humanoid then
 			return
 		end
+
+		if seat.Occupant == humanoid then
+			humanoid.Sit = false
+			humanoid.Jump = true
+			updatePromptAction(state)
+			return
+		end
+
+		if seat.Occupant then
+			return
+		end
+
 		seat:Sit(humanoid)
+		updatePromptAction(state)
 	end)
 
 	seat:GetPropertyChangedSignal("Occupant"):Connect(function()
 		if seat.Occupant then
 			resetGroundState(state)
+			updatePromptAction(state)
 			return
 		end
 		statusEvent:FireClient(player, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, true, false, false)
 		resetGroundState(state)
+		updatePromptAction(state)
 	end)
 
 	resetGroundState(state)
+	updatePromptAction(state)
 
 	state.charConn = player.CharacterAdded:Connect(function(character)
 		task.defer(function()
