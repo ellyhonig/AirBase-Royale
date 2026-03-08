@@ -62,6 +62,7 @@ local speed = 0
 local yaw = 0
 local pitchAngle = 0
 local verticalSpeed = 0
+local visualBank = 0
 local statusTick = 0
 local fuel = 100
 local grounded = true
@@ -73,6 +74,8 @@ local MAX_GROUND_SPEED = 65
 local GROUND_ACCEL = 48
 local GROUND_DRAG = 8
 local STEER_RATE = math.rad(72)
+local MAX_VISUAL_BANK = math.rad(45)
+local BANK_SMOOTHING = 7
 local AIR_ACCEL = 20
 local AIR_DRAG = 4.5
 local AIR_MIN_SPEED = 10
@@ -115,6 +118,7 @@ local function resetGroundState()
 	speed = 0
 	pitchAngle = 0
 	verticalSpeed = 0
+	visualBank = 0
 	grounded = true
 	local look = body.CFrame.LookVector
 	yaw = math.atan2(look.X, -look.Z)
@@ -183,6 +187,9 @@ RunService.Heartbeat:Connect(function(dt)
 	steerInput += (targetSteerInput - steerInput) * alpha
 	pitchInput += (targetPitchInput - pitchInput) * alpha
 
+	local targetVisualBank = grounded and 0 or (-steerInput * MAX_VISUAL_BANK)
+	visualBank += (targetVisualBank - visualBank) * math.min(1, dt * BANK_SMOOTHING)
+
 	local canThrottle = throttleInput > 0.01 and fuel > 0
 	if grounded then
 		if canThrottle then
@@ -199,7 +206,8 @@ RunService.Heartbeat:Connect(function(dt)
 		local position = body.Position + forward * speed * dt
 		local groundY = getGroundY(position)
 		position = Vector3.new(position.X, groundY + HALF_HEIGHT, position.Z)
-		planeModel:PivotTo(CFrame.lookAt(position, position + forward, Vector3.yAxis))
+		local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
+		planeModel:PivotTo(baseCFrame * CFrame.Angles(0, 0, visualBank))
 
 		if speed >= TAKEOFF_SPEED and pitchInput > 0.2 then
 			grounded = false
@@ -253,7 +261,8 @@ RunService.Heartbeat:Connect(function(dt)
 			forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
 		end
 
-		planeModel:PivotTo(CFrame.lookAt(position, position + forward, Vector3.yAxis))
+		local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
+		planeModel:PivotTo(baseCFrame * CFrame.Angles(0, 0, visualBank))
 	end
 
 	local liftoffReady = speed >= TAKEOFF_SPEED
