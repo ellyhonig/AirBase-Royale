@@ -135,7 +135,7 @@ setGasButtonVisual(false)
 local switchWeaponButton = Instance.new("TextButton")
 switchWeaponButton.Name = "SwitchWeaponButton"
 switchWeaponButton.AnchorPoint = Vector2.new(0.5, 0.5)
-switchWeaponButton.Position = UDim2.new(0.74, 0, 0.76, 0)
+switchWeaponButton.Position = UDim2.new(0.84, 0, 0.72, 0)
 switchWeaponButton.Size = UDim2.new(0, 108, 0, 42)
 switchWeaponButton.BackgroundColor3 = Color3.fromRGB(45, 45, 70)
 switchWeaponButton.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -146,11 +146,11 @@ switchWeaponButton.Parent = gui
 
 local currentWeaponLabel = Instance.new("TextLabel")
 currentWeaponLabel.Name = "CurrentWeaponLabel"
-currentWeaponLabel.AnchorPoint = Vector2.new(0, 0.5)
-currentWeaponLabel.Position = UDim2.new(0.79, 0, 0.76, 0)
-currentWeaponLabel.Size = UDim2.new(0, 180, 0, 34)
+currentWeaponLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+currentWeaponLabel.Position = UDim2.new(0.84, 0, 0.79, 0)
+currentWeaponLabel.Size = UDim2.new(0, 180, 0, 30)
 currentWeaponLabel.BackgroundTransparency = 1
-currentWeaponLabel.TextXAlignment = Enum.TextXAlignment.Left
+currentWeaponLabel.TextXAlignment = Enum.TextXAlignment.Center
 currentWeaponLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 currentWeaponLabel.TextScaled = true
 currentWeaponLabel.Visible = UserInputService.TouchEnabled

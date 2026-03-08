@@ -84,7 +84,7 @@ local AUTOLOCK_CONE_TAN = math.tan(math.rad(AUTOLOCK_CONE_HALF_ANGLE_DEG))
 local BOMB_DROP_COOLDOWN = 0.6
 local BOMB_BLAST_RADIUS = 20
 local BOMB_DAMAGE = 45
-local MAX_BULLETS = 50
+local MAX_BULLETS = 25
 local MAX_BOMBS = 5
 local BOMB_REARM_SECONDS_FULL = 10
 local BOMB_REARM_PER_SECOND = MAX_BOMBS / BOMB_REARM_SECONDS_FULL
@@ -117,6 +117,8 @@ local LOBBY_CENTER = ARENA_CENTER + Vector3.new(0, 26, 0)
 
 type PlaneState = {
 	player: Player,
+	planeType: string,
+	config: any,
 	slot: number,
 	islandModel: Model,
 	island: BasePart,
@@ -152,6 +154,9 @@ type PlaneState = {
 	lastBombDrop: number,
 	bullets: number,
 	bombs: number,
+	maxFuel: number,
+	maxBullets: number,
+	maxBombs: number,
 	planeHealth: number,
 	planeSpawnPosition: Vector3,
 	destroyed: boolean,
@@ -172,6 +177,62 @@ local lobbyModel: Model? = nil
 local lobbySpawn: SpawnLocation? = nil
 local joinBattlePrompt: ProximityPrompt? = nil
 local lobbyCharacterConns: { [Player]: RBXScriptConnection } = {}
+local selectedPlaneByPlayer: { [Player]: string } = {}
+
+type PlaneConfig = {
+	id: string,
+	label: string,
+	bodySize: Vector3,
+	wingSize: Vector3,
+	maxFuel: number,
+	maxBullets: number,
+	maxBombs: number,
+	airAccelMul: number,
+	airTurnMul: number,
+	visualBankMul: number,
+	bankResponseMul: number,
+	climbAccelMul: number,
+	diveAccelMul: number,
+	gForceBuildMul: number,
+	gForceDecayMul: number,
+}
+
+local PLANE_CONFIGS: { [string]: PlaneConfig } = {
+	default = {
+		id = "default",
+		label = "Default Plane",
+		bodySize = Vector3.new(7, 2, 18),
+		wingSize = Vector3.new(18, 1, 4),
+		maxFuel = MAX_FUEL,
+		maxBullets = MAX_BULLETS,
+		maxBombs = MAX_BOMBS,
+		airAccelMul = 1,
+		airTurnMul = 1,
+		visualBankMul = 1,
+		bankResponseMul = 1,
+		climbAccelMul = 1,
+		diveAccelMul = 1,
+		gForceBuildMul = 1,
+		gForceDecayMul = 1,
+	},
+	heavy = {
+		id = "heavy",
+		label = "Heavy Plane",
+		bodySize = Vector3.new(10, 2.8, 24),
+		wingSize = Vector3.new(36, 1.1, 5),
+		maxFuel = MAX_FUEL * 2,
+		maxBullets = MAX_BULLETS * 2,
+		maxBombs = MAX_BOMBS * 2,
+		airAccelMul = 0.65,
+		airTurnMul = 0.38,
+		visualBankMul = 0.42,
+		bankResponseMul = 0.35,
+		climbAccelMul = 0.72,
+		diveAccelMul = 0.72,
+		gForceBuildMul = 1.45,
+		gForceDecayMul = 1.35,
+	},
+}
 
 local destroyPlane: (state: PlaneState) -> ()
 local eliminatePlayerFromMatch: (state: PlaneState, reason: string) -> ()
@@ -211,6 +272,13 @@ local function getAliveStates(): { PlaneState }
 		end
 	end
 	return alive
+end
+
+local function getPlaneConfig(planeType: string?): PlaneConfig
+	if planeType and PLANE_CONFIGS[planeType] then
+		return PLANE_CONFIGS[planeType]
+	end
+	return PLANE_CONFIGS.default
 end
 
 local function checkLastTwoRewards()
@@ -268,7 +336,8 @@ local function bindPlayerToLobbySpawn(player: Player)
 	end
 end
 
-local function createShopSlot(parent: Instance, slotIndex: number, label: string, color: Color3, isOwned: boolean)
+local function createShopSlot(parent: Instance, slotIndex: number, planeType: string?, label: string, color: Color3, isOwned: boolean): BasePart
+	local cfg = getPlaneConfig(planeType)
 	local slot = Instance.new("Part")
 	slot.Name = "PlaneSlot" .. tostring(slotIndex)
 	slot.Anchored = true
@@ -299,62 +368,65 @@ local function createShopSlot(parent: Instance, slotIndex: number, label: string
 	text.TextScaled = true
 	text.Font = Enum.Font.GothamBold
 	text.TextColor3 = Color3.fromRGB(240, 240, 240)
-	text.Text = if isOwned then (label .. "\nOwned") else (label .. "\nEmpty Slot")
+	text.Text = if isOwned then (label .. "\nOwned - Tap To Select") else (label .. "\nEmpty Slot")
 	text.Parent = gui
 
-	local planeModel = Instance.new("Model")
-	planeModel.Name = "DisplayPlane" .. tostring(slotIndex)
-	planeModel.Parent = parent
+	if isOwned then
+		local planeModel = Instance.new("Model")
+		planeModel.Name = "DisplayPlane" .. tostring(slotIndex)
+		planeModel.Parent = parent
 
-	local body = Instance.new("Part")
-	body.Name = "Body"
-	body.Anchored = true
-	body.Size = Vector3.new(6, 1.6, 15)
-	body.Material = Enum.Material.Metal
-	body.Color = Color3.fromRGB(70, 70, 70)
-	body.TopSurface = Enum.SurfaceType.Smooth
-	body.BottomSurface = Enum.SurfaceType.Smooth
-	body.CanCollide = false
-	body.CanTouch = false
-	body.CanQuery = false
-	body.CFrame = CFrame.new(slot.Position + Vector3.new(0, slot.Size.Y * 0.5 + body.Size.Y * 0.5 + 0.2, 0)) * CFrame.Angles(0, math.rad(180), 0)
-	body.Parent = planeModel
+		local body = Instance.new("Part")
+		body.Name = "Body"
+		body.Anchored = true
+		body.Size = cfg.bodySize * 0.8
+		body.Material = Enum.Material.Metal
+		body.Color = Color3.fromRGB(70, 70, 70)
+		body.TopSurface = Enum.SurfaceType.Smooth
+		body.BottomSurface = Enum.SurfaceType.Smooth
+		body.CanCollide = false
+		body.CanTouch = false
+		body.CanQuery = false
+		body.CFrame = CFrame.new(slot.Position + Vector3.new(0, slot.Size.Y * 0.5 + body.Size.Y * 0.5 + 0.2, 0)) * CFrame.Angles(0, math.rad(180), 0)
+		body.Parent = planeModel
 
-	local wing = Instance.new("Part")
-	wing.Name = "Wing"
-	wing.Anchored = true
-	wing.Size = Vector3.new(16, 0.8, 3.5)
-	wing.Material = Enum.Material.Metal
-	wing.Color = Color3.fromRGB(85, 85, 85)
-	wing.TopSurface = Enum.SurfaceType.Smooth
-	wing.BottomSurface = Enum.SurfaceType.Smooth
-	wing.CanCollide = false
-	wing.CanTouch = false
-	wing.CanQuery = false
-	wing.CFrame = body.CFrame
-	wing.Parent = planeModel
+		local wing = Instance.new("Part")
+		wing.Name = "Wing"
+		wing.Anchored = true
+		wing.Size = cfg.wingSize * 0.8
+		wing.Material = Enum.Material.Metal
+		wing.Color = Color3.fromRGB(85, 85, 85)
+		wing.TopSurface = Enum.SurfaceType.Smooth
+		wing.BottomSurface = Enum.SurfaceType.Smooth
+		wing.CanCollide = false
+		wing.CanTouch = false
+		wing.CanQuery = false
+		wing.CFrame = body.CFrame
+		wing.Parent = planeModel
 
-	local function addDisplayDecor(name: string, size: Vector3, offset: Vector3, partColor: Color3, shape: Enum.PartType?)
-		local p = Instance.new("Part")
-		p.Name = name
-		p.Anchored = true
-		p.Size = size
-		p.Shape = shape or Enum.PartType.Block
-		p.Material = Enum.Material.Metal
-		p.Color = partColor
-		p.TopSurface = Enum.SurfaceType.Smooth
-		p.BottomSurface = Enum.SurfaceType.Smooth
-		p.CanCollide = false
-		p.CanTouch = false
-		p.CanQuery = false
-		p.CFrame = body.CFrame * CFrame.new(offset)
-		p.Parent = planeModel
+		local function addDisplayDecor(name: string, size: Vector3, offset: Vector3, partColor: Color3, shape: Enum.PartType?)
+			local p = Instance.new("Part")
+			p.Name = name
+			p.Anchored = true
+			p.Size = size
+			p.Shape = shape or Enum.PartType.Block
+			p.Material = Enum.Material.Metal
+			p.Color = partColor
+			p.TopSurface = Enum.SurfaceType.Smooth
+			p.BottomSurface = Enum.SurfaceType.Smooth
+			p.CanCollide = false
+			p.CanTouch = false
+			p.CanQuery = false
+			p.CFrame = body.CFrame * CFrame.new(offset)
+			p.Parent = planeModel
+		end
+
+		addDisplayDecor("NoseCone", Vector3.new(2.2, 1.8, 2.2), Vector3.new(0, 0, -8.2), Color3.fromRGB(95, 95, 95), Enum.PartType.Ball)
+		addDisplayDecor("TailFin", Vector3.new(0.6, 3.2, 2.2), Vector3.new(0, 1.8, 6.2), Color3.fromRGB(86, 86, 86), nil)
+		addDisplayDecor("TailWingL", Vector3.new(4.2, 0.3, 1.6), Vector3.new(-3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
+		addDisplayDecor("TailWingR", Vector3.new(4.2, 0.3, 1.6), Vector3.new(3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
 	end
-
-	addDisplayDecor("NoseCone", Vector3.new(2.2, 1.8, 2.2), Vector3.new(0, 0, -8.2), Color3.fromRGB(95, 95, 95), Enum.PartType.Ball)
-	addDisplayDecor("TailFin", Vector3.new(0.6, 3.2, 2.2), Vector3.new(0, 1.8, 6.2), Color3.fromRGB(86, 86, 86), nil)
-	addDisplayDecor("TailWingL", Vector3.new(4.2, 0.3, 1.6), Vector3.new(-3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
-	addDisplayDecor("TailWingR", Vector3.new(4.2, 0.3, 1.6), Vector3.new(3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
+	return slot
 end
 
 local function createLobby()
@@ -407,9 +479,28 @@ local function createLobby()
 	prompt.Parent = joinPad
 	joinBattlePrompt = prompt
 
-	createShopSlot(lobbyModel, 1, "Default Plane", Color3.fromRGB(65, 65, 65), true)
-	createShopSlot(lobbyModel, 2, "Plane Slot 2", Color3.fromRGB(95, 95, 95), false)
-	createShopSlot(lobbyModel, 3, "Plane Slot 3", Color3.fromRGB(95, 95, 95), false)
+	local defaultSlot = createShopSlot(lobbyModel, 1, "default", "Default Plane", Color3.fromRGB(65, 65, 65), true)
+	local heavySlot = createShopSlot(lobbyModel, 2, "heavy", "Heavy Plane", Color3.fromRGB(80, 80, 90), true)
+	createShopSlot(lobbyModel, 3, "default", "Plane Slot 3", Color3.fromRGB(95, 95, 95), false)
+
+	local function makeSelectPrompt(slotPart: BasePart, planeType: string, displayName: string)
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ActionText = "Select Plane"
+		prompt.ObjectText = displayName
+		prompt.MaxActivationDistance = 12
+		prompt.HoldDuration = 0
+		prompt.RequiresLineOfSight = false
+		prompt.Parent = slotPart
+		prompt.Triggered:Connect(function(player)
+			if statesByPlayer[player] then
+				return
+			end
+			selectedPlaneByPlayer[player] = planeType
+		end)
+	end
+
+	makeSelectPrompt(defaultSlot, "default", "Default Plane")
+	makeSelectPrompt(heavySlot, "heavy", "Heavy Plane")
 end
 
 local function getUsedPlayerSlots(): { [number]: boolean }
@@ -514,7 +605,11 @@ local function updatePromptAction(state: PlaneState)
 	state.prompt.ActionText = "Enter Plane"
 end
 
-local function createIslandAndPlane(player: Player, slot: number): PlaneState
+local function createIslandAndPlane(player: Player, slot: number, planeType: string): PlaneState
+	local config = getPlaneConfig(planeType)
+	local baseFuelSupply = config.maxFuel * 3
+	local baseBulletSupply = config.maxBullets * 3
+	local baseBombSupply = config.maxBombs * 3
 	local islandCenter = getSlotPosition(slot)
 
 	local islandModel = Instance.new("Model")
@@ -532,9 +627,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	island.BottomSurface = Enum.SurfaceType.Smooth
 	island.Material = Enum.Material.Grass
 	island.Color = Color3.fromRGB(96, 140, 84)
-	island:SetAttribute("FuelSupply", INITIAL_BASE_FUEL_SUPPLY)
-	island:SetAttribute("BulletSupply", INITIAL_BASE_BULLET_SUPPLY)
-	island:SetAttribute("BombSupply", INITIAL_BASE_BOMB_SUPPLY)
+	island:SetAttribute("FuelSupply", baseFuelSupply)
+	island:SetAttribute("BulletSupply", baseBulletSupply)
+	island:SetAttribute("BombSupply", baseBombSupply)
 	island.Parent = islandModel
 
 	local topY = island.Position.Y + island.Size.X * 0.5
@@ -580,15 +675,15 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		silo:SetAttribute("OwnerUserId", player.UserId)
 		if name == "BlackSilo" then
 			silo:SetAttribute("SupplyAttr", "FuelSupply")
-			silo:SetAttribute("MaxSupply", INITIAL_BASE_FUEL_SUPPLY)
+			silo:SetAttribute("MaxSupply", baseFuelSupply)
 			silo:SetAttribute("DisplayName", "Fuel")
 		elseif name == "RedSilo" then
 			silo:SetAttribute("SupplyAttr", "BombSupply")
-			silo:SetAttribute("MaxSupply", INITIAL_BASE_BOMB_SUPPLY)
+			silo:SetAttribute("MaxSupply", baseBombSupply)
 			silo:SetAttribute("DisplayName", "Bombs")
 		elseif name == "SilverSilo" then
 			silo:SetAttribute("SupplyAttr", "BulletSupply")
-			silo:SetAttribute("MaxSupply", INITIAL_BASE_BULLET_SUPPLY)
+			silo:SetAttribute("MaxSupply", baseBulletSupply)
 			silo:SetAttribute("DisplayName", "Bullets")
 		end
 		silo:SetAttribute("LastHitAt", 0)
@@ -605,13 +700,13 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 
 	local body = Instance.new("Part")
 	body.Name = "Body"
-	body.Size = Vector3.new(7, 2, 18)
+	body.Size = config.bodySize
 	body.Color = Color3.fromRGB(70, 70, 70)
 	body.TopSurface = Enum.SurfaceType.Smooth
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = Vector3.new(island.Position.X + 24, topY + body.Size.Y * 0.5, island.Position.Z - 20)
+	body.Position = Vector3.new(island.Position.X + 14, topY + body.Size.Y * 0.5, island.Position.Z - 30)
 	body:SetAttribute("TargetId", "P_" .. tostring(player.UserId))
 	body:SetAttribute("PlaneHealth", MAX_PLANE_HEALTH)
 	body:SetAttribute("Destroyed", false)
@@ -619,7 +714,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 
 	local wing = Instance.new("Part")
 	wing.Name = "Wing"
-	wing.Size = Vector3.new(18, 1, 4)
+	wing.Size = config.wingSize
 	wing.Color = Color3.fromRGB(85, 85, 85)
 	wing.TopSurface = Enum.SurfaceType.Smooth
 	wing.BottomSurface = Enum.SurfaceType.Smooth
@@ -635,7 +730,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	local seat = Instance.new("Seat")
 	seat.Name = "PilotSeat"
 	seat.Size = Vector3.new(2, 1, 2)
-	seat.CFrame = body.CFrame * CFrame.new(0, 2, 0)
+	seat.CFrame = body.CFrame * CFrame.new(0, body.Size.Y * 0.5 + 1, 0)
 	seat.CanCollide = false
 	seat.Anchored = true
 	seat:SetAttribute("OwnerUserId", player.UserId)
@@ -705,6 +800,8 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 
 	local state: PlaneState = {
 		player = player,
+		planeType = planeType,
+		config = config,
 		slot = slot,
 		islandModel = islandModel,
 		island = island,
@@ -729,7 +826,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		visualBank = 0,
 		maneuverBlend = 0,
 		statusTick = 0,
-		fuel = MAX_FUEL,
+		fuel = config.maxFuel,
 		grounded = true,
 		refueling = false,
 		airborneTime = 0,
@@ -738,8 +835,11 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		charDiedConn = nil,
 		lastGunShot = 0,
 		lastBombDrop = 0,
-		bullets = MAX_BULLETS,
-		bombs = MAX_BOMBS,
+		bullets = config.maxBullets,
+		bombs = config.maxBombs,
+		maxFuel = config.maxFuel,
+		maxBullets = config.maxBullets,
+		maxBombs = config.maxBombs,
 		planeHealth = MAX_PLANE_HEALTH,
 		planeSpawnPosition = body.Position,
 		destroyed = false,
@@ -747,9 +847,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		boostFxRight = boostFxRight,
 		lockedTargetId = nil,
 		liftoffAssist = 0,
-		fuelSupply = INITIAL_BASE_FUEL_SUPPLY,
-		bulletSupply = INITIAL_BASE_BULLET_SUPPLY,
-		bombSupply = INITIAL_BASE_BOMB_SUPPLY,
+		fuelSupply = baseFuelSupply,
+		bulletSupply = baseBulletSupply,
+		bombSupply = baseBombSupply,
 		eliminated = false,
 	}
 
@@ -796,14 +896,14 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 			TAKEOFF_SPEED,
 			false,
 			0,
-			MAX_FUEL,
+			state.maxFuel,
 			true,
 			false,
 			false,
 			state.bullets,
-			MAX_BULLETS,
+			state.maxBullets,
 			state.bombs,
-			MAX_BOMBS,
+			state.maxBombs,
 			state.planeHealth,
 			MAX_PLANE_HEALTH,
 			state.lockedTargetId
@@ -986,7 +1086,7 @@ local function createNpcIslandAndPlane(slot: number, npcIndex: number): Model
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
+	body.Position = Vector3.new(island.Position.X + 14, topY + 1, island.Position.Z - 30)
 	body:SetAttribute("TargetId", "N_" .. tostring(npcIndex))
 	body:SetAttribute("PlaneHealth", MAX_PLANE_HEALTH)
 	body:SetAttribute("Destroyed", false)
@@ -1646,12 +1746,13 @@ local function addPlayer(player: Player)
 		return
 	end
 	getOrCreateCurrencyStat(player)
+	local selectedPlaneType = selectedPlaneByPlayer[player] or "default"
 	if lobbyCharacterConns[player] then
 		lobbyCharacterConns[player]:Disconnect()
 		lobbyCharacterConns[player] = nil
 	end
 	local slot = acquirePlayerSlot()
-	local state = createIslandAndPlane(player, slot)
+	local state = createIslandAndPlane(player, slot, selectedPlaneType)
 	statesByPlayer[player] = state
 	refreshNpcFill()
 end
@@ -1663,6 +1764,7 @@ local function removePlayer(player: Player)
 			lobbyCharacterConns[player]:Disconnect()
 			lobbyCharacterConns[player] = nil
 		end
+		selectedPlaneByPlayer[player] = nil
 		return
 	end
 	if state.model then
@@ -1688,15 +1790,18 @@ local function removePlayer(player: Player)
 		lobbyCharacterConns[player]:Disconnect()
 		lobbyCharacterConns[player] = nil
 	end
+	selectedPlaneByPlayer[player] = nil
 end
 
 Players.PlayerAdded:Connect(function(player)
 	getOrCreateCurrencyStat(player)
+	selectedPlaneByPlayer[player] = "default"
 	bindPlayerToLobbySpawn(player)
 end)
 Players.PlayerRemoving:Connect(removePlayer)
 for _, player in ipairs(Players:GetPlayers()) do
 	getOrCreateCurrencyStat(player)
+	selectedPlaneByPlayer[player] = "default"
 	bindPlayerToLobbySpawn(player)
 end
 createLobby()
@@ -1791,8 +1896,8 @@ RunService.Heartbeat:Connect(function(dt)
 		if state.grounded then
 			state.visualBank = 0
 		else
-			local targetVisualBank = -state.steerInput * MAX_VISUAL_BANK
-			state.visualBank += (targetVisualBank - state.visualBank) * math.min(1, dt * BANK_SMOOTHING)
+			local targetVisualBank = -state.steerInput * MAX_VISUAL_BANK * state.config.visualBankMul
+			state.visualBank += (targetVisualBank - state.visualBank) * math.min(1, dt * BANK_SMOOTHING * state.config.bankResponseMul)
 		end
 
 		local canThrottle = state.throttleInput > 0.01 and state.fuel > 0
@@ -1828,10 +1933,10 @@ RunService.Heartbeat:Connect(function(dt)
 			local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
 			state.model:PivotTo(baseCFrame)
 
-			local canRefuelHere = state.speed < 4 and isInRefuelZone(state, position) and state.fuel < MAX_FUEL
+			local canRefuelHere = state.speed < 4 and isInRefuelZone(state, position) and state.fuel < state.maxFuel
 			if canRefuelHere then
-				local needFuel = MAX_FUEL - state.fuel
-				local transferFuel = math.min(needFuel, REFUEL_PER_SECOND * dt, state.fuelSupply)
+				local needFuel = state.maxFuel - state.fuel
+				local transferFuel = math.min(needFuel, (state.maxFuel / REFUEL_SECONDS_FULL) * dt, state.fuelSupply)
 				if transferFuel > 0 then
 					state.refueling = true
 					state.fuel += transferFuel
@@ -1839,10 +1944,10 @@ RunService.Heartbeat:Connect(function(dt)
 					state.island:SetAttribute("FuelSupply", state.fuelSupply)
 				end
 			end
-			local canRearmBombs = state.speed < 4 and isInRefuelZone(state, position) and state.bombs < MAX_BOMBS
+			local canRearmBombs = state.speed < 4 and isInRefuelZone(state, position) and state.bombs < state.maxBombs
 			if canRearmBombs then
-				local needBombs = MAX_BOMBS - state.bombs
-				local transferBombs = math.min(needBombs, BOMB_REARM_PER_SECOND * dt, state.bombSupply)
+				local needBombs = state.maxBombs - state.bombs
+				local transferBombs = math.min(needBombs, (state.maxBombs / BOMB_REARM_SECONDS_FULL) * dt, state.bombSupply)
 				if transferBombs > 0 then
 					state.refueling = true
 					state.bombs += transferBombs
@@ -1850,10 +1955,10 @@ RunService.Heartbeat:Connect(function(dt)
 					state.island:SetAttribute("BombSupply", state.bombSupply)
 				end
 			end
-			local canRearmBullets = state.speed < 4 and isInRefuelZone(state, position) and state.bullets < MAX_BULLETS
+			local canRearmBullets = state.speed < 4 and isInRefuelZone(state, position) and state.bullets < state.maxBullets
 			if canRearmBullets then
-				local needBullets = MAX_BULLETS - state.bullets
-				local transferBullets = math.min(needBullets, BULLET_REARM_PER_SECOND * dt, state.bulletSupply)
+				local needBullets = state.maxBullets - state.bullets
+				local transferBullets = math.min(needBullets, (state.maxBullets / BULLET_REARM_SECONDS_FULL) * dt, state.bulletSupply)
 				if transferBullets > 0 then
 					state.refueling = true
 					state.bullets += transferBullets
@@ -1872,7 +1977,7 @@ RunService.Heartbeat:Connect(function(dt)
 		else
 			state.airborneTime += dt
 			if canThrottle then
-				state.speed = math.min(AIR_MAX_SPEED, state.speed + AIR_ACCEL * dt)
+				state.speed = math.min(AIR_MAX_SPEED, state.speed + AIR_ACCEL * state.config.airAccelMul * dt)
 				state.fuel = math.max(0, state.fuel - FUEL_BURN_PER_SECOND * dt)
 			else
 				state.speed = math.max(AIR_MIN_SPEED, state.speed - AIR_DRAG * dt)
@@ -1899,7 +2004,7 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 
 			local speedRatio = math.clamp(state.speed / AIR_MAX_SPEED, 0, 1)
-			state.yaw += effectiveSteerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
+			state.yaw += effectiveSteerInput * AIR_TURN_RATE * state.config.airTurnMul * math.clamp(speedRatio, 0.3, 1) * dt
 			if state.liftoffAssist > 0 then
 				-- Smooth initial climb impulse after liftoff instead of abrupt jump.
 				state.verticalSpeed += 7 * state.liftoffAssist * dt
@@ -1908,16 +2013,16 @@ RunService.Heartbeat:Connect(function(dt)
 
 			local liftEngaged = canThrottle and effectivePitchInput > 0.1 and state.speed >= TAKEOFF_SPEED
 			if liftEngaged then
-				state.gForceLiftCharge = math.min(1, state.gForceLiftCharge + (dt / GFORCE_BUILD_TIME))
+				state.gForceLiftCharge = math.min(1, state.gForceLiftCharge + (dt / (GFORCE_BUILD_TIME * state.config.gForceBuildMul)))
 			else
-				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
+				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
 			end
 
 			local straightDive = canThrottle and effectivePitchInput < -0.1 and math.abs(effectiveSteerInput) < 0.15 and state.speed >= TAKEOFF_SPEED
 			if straightDive then
-				state.gForceDiveCharge = math.min(1, state.gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
+				state.gForceDiveCharge = math.min(1, state.gForceDiveCharge + (dt / (GFORCE_BUILD_TIME * state.config.gForceBuildMul)))
 			else
-				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
+				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
 			end
 
 			local effectiveMaxPitchUp = NORMAL_MAX_PITCH_UP + (POWERED_MAX_PITCH_UP - NORMAL_MAX_PITCH_UP) * state.gForceLiftCharge
@@ -1925,8 +2030,8 @@ RunService.Heartbeat:Connect(function(dt)
 
 			if state.speed < TAKEOFF_SPEED then
 				state.pitchAngle += (0 - state.pitchAngle) * math.min(1, dt * 3.5)
-				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
-				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
+				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
+				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
 				state.verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - state.speed / TAKEOFF_SPEED)) * dt
 			else
 				local targetPitch = 0
@@ -1939,9 +2044,9 @@ RunService.Heartbeat:Connect(function(dt)
 				targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
 				state.pitchAngle += (targetPitch - state.pitchAngle) * math.min(1, dt * 3)
 				if effectivePitchInput >= 0 then
-					state.verticalSpeed += effectivePitchInput * CLIMB_ACCEL * speedRatio * dt
+					state.verticalSpeed += effectivePitchInput * CLIMB_ACCEL * state.config.climbAccelMul * speedRatio * dt
 				else
-					state.verticalSpeed += effectivePitchInput * DIVE_ACCEL * dt
+					state.verticalSpeed += effectivePitchInput * DIVE_ACCEL * state.config.diveAccelMul * dt
 				end
 				if not canThrottle then
 					state.verticalSpeed -= GLIDE_SINK * dt
@@ -1990,14 +2095,14 @@ RunService.Heartbeat:Connect(function(dt)
 				TAKEOFF_SPEED,
 				liftoffReady,
 				state.fuel,
-				MAX_FUEL,
+				state.maxFuel,
 				state.grounded,
 				state.refueling,
 				state.maneuverReady,
 				state.bullets,
-				MAX_BULLETS,
+				state.maxBullets,
 				state.bombs,
-				MAX_BOMBS,
+				state.maxBombs,
 				state.planeHealth,
 				MAX_PLANE_HEALTH,
 				state.lockedTargetId
