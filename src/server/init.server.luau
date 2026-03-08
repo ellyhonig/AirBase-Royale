@@ -21,14 +21,29 @@ planeModel.Parent = workspace
 
 local body = Instance.new("Part")
 body.Name = "Body"
-body.Size = Vector3.new(18, 2, 18)
+body.Size = Vector3.new(7, 2, 18)
 body.Color = Color3.fromRGB(70, 70, 70)
 body.TopSurface = Enum.SurfaceType.Smooth
 body.BottomSurface = Enum.SurfaceType.Smooth
 body.CanCollide = true
 body.Anchored = true
-body.Position = Vector3.new(0, 6, 0)
+body.Position = Vector3.new(30, 6, 0)
 body.Parent = planeModel
+
+local wing = Instance.new("Part")
+wing.Name = "Wing"
+wing.Size = Vector3.new(18, 1, 4)
+wing.Color = Color3.fromRGB(85, 85, 85)
+wing.TopSurface = Enum.SurfaceType.Smooth
+wing.BottomSurface = Enum.SurfaceType.Smooth
+wing.Anchored = true
+wing.CanCollide = false
+wing.CanTouch = false
+wing.CanQuery = false
+wing.Massless = true
+wing.CastShadow = false
+wing.CFrame = body.CFrame
+wing.Parent = planeModel
 
 local seat = Instance.new("Seat")
 seat.Name = "PilotSeat"
