@@ -67,6 +67,19 @@ prompt.HoldDuration = 0
 prompt.MaxActivationDistance = 10
 prompt.Parent = body
 
+local refuelZone = Instance.new("Part")
+refuelZone.Name = "RefuelZone"
+refuelZone.Size = Vector3.new(26, 0.2, 26)
+refuelZone.Position = Vector3.new(55, 0.1, 0)
+refuelZone.Anchored = true
+refuelZone.CanCollide = false
+refuelZone.CanTouch = false
+refuelZone.CanQuery = false
+refuelZone.Material = Enum.Material.Neon
+refuelZone.Color = Color3.fromRGB(70, 255, 90)
+refuelZone.Transparency = 0.55
+refuelZone.Parent = workspace
+
 local pilotPlayer: Player? = nil
 local steerInput = 0
 local targetSteerInput = 0
@@ -81,6 +94,7 @@ local visualBank = 0
 local statusTick = 0
 local fuel = 100
 local grounded = true
+local refueling = false
 
 local HALF_HEIGHT = body.Size.Y * 0.5
 local INPUT_SMOOTHING = 8
@@ -104,7 +118,9 @@ local GLIDE_SINK = 3.2
 local STALL_SINK = 5.5
 local LANDING_FRICTION = 10
 local MAX_FUEL = 100
-local FUEL_BURN_PER_SECOND = 0.15
+local FUEL_BURN_PER_SECOND = 2 -- 100 / 50s hold
+local REFUEL_SECONDS_FULL = 10
+local REFUEL_PER_SECOND = MAX_FUEL / REFUEL_SECONDS_FULL
 
 local raycastParams = RaycastParams.new()
 raycastParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -124,6 +140,11 @@ local function getGroundY(worldPos: Vector3): number
 	return result and result.Position.Y or 0
 end
 
+local function isInRefuelZone(worldPos: Vector3): boolean
+	local localPos = refuelZone.CFrame:PointToObjectSpace(worldPos)
+	return math.abs(localPos.X) <= (refuelZone.Size.X * 0.5) and math.abs(localPos.Z) <= (refuelZone.Size.Z * 0.5)
+end
+
 local function resetGroundState()
 	steerInput = 0
 	targetSteerInput = 0
@@ -135,6 +156,7 @@ local function resetGroundState()
 	verticalSpeed = 0
 	visualBank = 0
 	grounded = true
+	refueling = false
 	local look = body.CFrame.LookVector
 	yaw = math.atan2(look.X, -look.Z)
 
@@ -165,7 +187,7 @@ seat:GetPropertyChangedSignal("Occupant"):Connect(function()
 	end
 
 	if pilotPlayer then
-		statusEvent:FireClient(pilotPlayer, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL)
+		statusEvent:FireClient(pilotPlayer, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, false)
 	end
 
 	pilotPlayer = nil
@@ -206,6 +228,7 @@ RunService.Heartbeat:Connect(function(dt)
 	visualBank += (targetVisualBank - visualBank) * math.min(1, dt * BANK_SMOOTHING)
 
 	local canThrottle = throttleInput > 0.01 and fuel > 0
+	refueling = false
 	if grounded then
 		if canThrottle then
 			speed = math.min(MAX_GROUND_SPEED, speed + GROUND_ACCEL * dt)
@@ -223,6 +246,12 @@ RunService.Heartbeat:Connect(function(dt)
 		position = Vector3.new(position.X, groundY + HALF_HEIGHT, position.Z)
 		local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
 		planeModel:PivotTo(baseCFrame * CFrame.Angles(0, 0, visualBank))
+
+		local canRefuelHere = speed < 4 and isInRefuelZone(position) and fuel < MAX_FUEL
+		if canRefuelHere then
+			refueling = true
+			fuel = math.min(MAX_FUEL, fuel + REFUEL_PER_SECOND * dt)
+		end
 
 		if speed >= TAKEOFF_SPEED and pitchInput > 0.2 then
 			grounded = false
@@ -284,6 +313,6 @@ RunService.Heartbeat:Connect(function(dt)
 	statusTick += dt
 	if pilotPlayer and statusTick >= 0.1 then
 		statusTick = 0
-		statusEvent:FireClient(pilotPlayer, speed, TAKEOFF_SPEED, liftoffReady, fuel, MAX_FUEL)
+		statusEvent:FireClient(pilotPlayer, speed, TAKEOFF_SPEED, liftoffReady, fuel, MAX_FUEL, refueling)
 	end
 end)

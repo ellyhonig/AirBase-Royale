@@ -253,19 +253,21 @@ gasButton.InputEnded:Connect(function(input)
 	end
 end)
 
-statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel)
+statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel, refueling)
 	local speedNum = math.floor((speedValue or 0) + 0.5)
 	local needNum = math.floor((liftoffSpeed or 0) + 0.5)
 	local fuelPct = 0
 	if maxFuel and maxFuel > 0 then
 		fuelPct = math.floor(math.clamp((fuelValue or 0) / maxFuel, 0, 1) * 100 + 0.5)
 	end
+
+	local refuelText = refueling and "  REFUELING..." or ""
 	if liftoffReady then
-		statusText.Text = string.format("Liftoff Speed (%d / %d)  Fuel %d%%", speedNum, needNum, fuelPct)
-		statusText.TextColor3 = Color3.fromRGB(120, 255, 140)
+		statusText.Text = string.format("Liftoff Speed (%d / %d)  Fuel %d%%%s", speedNum, needNum, fuelPct, refuelText)
+		statusText.TextColor3 = refueling and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(120, 255, 140)
 	else
-		statusText.Text = string.format("Grounded  (%d / %d)  Fuel %d%%", speedNum, needNum, fuelPct)
-		statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
+		statusText.Text = string.format("Grounded  (%d / %d)  Fuel %d%%%s", speedNum, needNum, fuelPct, refuelText)
+		statusText.TextColor3 = refueling and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(255, 255, 255)
 	end
 end)
 
