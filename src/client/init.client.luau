@@ -117,9 +117,9 @@ gasButton.Parent = gui
 
 local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
-hud.AnchorPoint = Vector2.new(0.5, 0)
-hud.Position = UDim2.new(0.5, 0, 0.03, 0)
-hud.Size = UDim2.new(0, 360, 0, 154)
+hud.AnchorPoint = Vector2.new(1, 0)
+hud.Position = UDim2.new(1, -10, 0, 6)
+hud.Size = UDim2.new(0, 300, 0, 132)
 hud.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
 hud.BackgroundTransparency = 0.25
 hud.BorderSizePixel = 0
@@ -129,7 +129,7 @@ local statusText = Instance.new("TextLabel")
 statusText.Name = "StatusText"
 statusText.BackgroundTransparency = 1
 statusText.Position = UDim2.new(0, 12, 0, 8)
-statusText.Size = UDim2.new(1, -24, 0, 34)
+statusText.Size = UDim2.new(1, -158, 0, 34)
 statusText.TextXAlignment = Enum.TextXAlignment.Left
 statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
 statusText.TextSize = 18
@@ -141,7 +141,7 @@ fuelBarBack.Name = "FuelBarBack"
 fuelBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 fuelBarBack.BorderSizePixel = 0
 fuelBarBack.Position = UDim2.new(0, 12, 0, 46)
-fuelBarBack.Size = UDim2.new(1, -24, 0, 18)
+fuelBarBack.Size = UDim2.new(1, -24, 0, 16)
 fuelBarBack.Parent = hud
 
 local fuelBarFill = Instance.new("Frame")
@@ -157,7 +157,7 @@ fuelBarLabel.BackgroundTransparency = 1
 fuelBarLabel.Position = UDim2.new(0, 0, 0, 0)
 fuelBarLabel.Size = UDim2.new(1, 0, 1, 0)
 fuelBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-fuelBarLabel.TextSize = 14
+fuelBarLabel.TextSize = 13
 fuelBarLabel.Text = "Fuel 100%"
 fuelBarLabel.Parent = fuelBarBack
 
@@ -166,7 +166,7 @@ bulletBarBack.Name = "BulletBarBack"
 bulletBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 bulletBarBack.BorderSizePixel = 0
 bulletBarBack.Position = UDim2.new(0, 12, 0, 68)
-bulletBarBack.Size = UDim2.new(1, -24, 0, 18)
+bulletBarBack.Size = UDim2.new(1, -24, 0, 16)
 bulletBarBack.Parent = hud
 
 local bulletBarFill = Instance.new("Frame")
@@ -181,7 +181,7 @@ bulletBarLabel.Name = "BulletBarLabel"
 bulletBarLabel.BackgroundTransparency = 1
 bulletBarLabel.Size = UDim2.new(1, 0, 1, 0)
 bulletBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-bulletBarLabel.TextSize = 14
+bulletBarLabel.TextSize = 13
 bulletBarLabel.Text = "Bullets 50/50"
 bulletBarLabel.Parent = bulletBarBack
 
@@ -190,7 +190,7 @@ bombBarBack.Name = "BombBarBack"
 bombBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 bombBarBack.BorderSizePixel = 0
 bombBarBack.Position = UDim2.new(0, 12, 0, 90)
-bombBarBack.Size = UDim2.new(1, -24, 0, 18)
+bombBarBack.Size = UDim2.new(1, -24, 0, 16)
 bombBarBack.Parent = hud
 
 local bombBarFill = Instance.new("Frame")
@@ -205,7 +205,7 @@ bombBarLabel.Name = "BombBarLabel"
 bombBarLabel.BackgroundTransparency = 1
 bombBarLabel.Size = UDim2.new(1, 0, 1, 0)
 bombBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-bombBarLabel.TextSize = 14
+bombBarLabel.TextSize = 13
 bombBarLabel.Text = "Bombs 5/5"
 bombBarLabel.Parent = bombBarBack
 
@@ -214,7 +214,7 @@ planeBarBack.Name = "PlaneBarBack"
 planeBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 planeBarBack.BorderSizePixel = 0
 planeBarBack.Position = UDim2.new(0, 12, 0, 112)
-planeBarBack.Size = UDim2.new(1, -24, 0, 18)
+planeBarBack.Size = UDim2.new(1, -24, 0, 16)
 planeBarBack.Parent = hud
 
 local planeBarFill = Instance.new("Frame")
@@ -229,20 +229,9 @@ planeBarLabel.Name = "PlaneBarLabel"
 planeBarLabel.BackgroundTransparency = 1
 planeBarLabel.Size = UDim2.new(1, 0, 1, 0)
 planeBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-planeBarLabel.TextSize = 14
+planeBarLabel.TextSize = 13
 planeBarLabel.Text = "Plane 100%"
 planeBarLabel.Parent = planeBarBack
-
-local debugModeText = Instance.new("TextLabel")
-debugModeText.Name = "DebugModeText"
-debugModeText.BackgroundTransparency = 1
-debugModeText.Position = UDim2.new(1, -170, 0, 8)
-debugModeText.Size = UDim2.new(0, 160, 0, 34)
-debugModeText.TextXAlignment = Enum.TextXAlignment.Right
-debugModeText.TextColor3 = Color3.fromRGB(160, 220, 255)
-debugModeText.TextSize = 16
-debugModeText.Text = "Debug: Cone"
-debugModeText.Parent = hud
 
 local activeTouch = {
 	LeftPad = nil :: InputObject?,
@@ -729,7 +718,6 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 
 	if input.KeyCode == Enum.KeyCode.Tab and isPiloting() then
 		debugModeIndex = (debugModeIndex % #DEBUG_MODES) + 1
-		debugModeText.Text = "Debug: " .. DEBUG_MODES[debugModeIndex]
 		return
 	end
 

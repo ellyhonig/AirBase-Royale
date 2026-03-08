@@ -514,6 +514,20 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	end)
 
 	resetGroundState(state)
+	-- Extra initial snap: ensure new planes start touching terrain before first interaction.
+	do
+		local groundY = getGroundY(state, state.body.Position)
+		local halfHeight = state.body.Size.Y * 0.5
+		local look = state.body.CFrame.LookVector
+		local forwardFlat = Vector3.new(look.X, 0, look.Z)
+		if forwardFlat.Magnitude < 0.001 then
+			forwardFlat = Vector3.new(0, 0, -1)
+		else
+			forwardFlat = forwardFlat.Unit
+		end
+		local pos = Vector3.new(state.body.Position.X, groundY + halfHeight - 0.02, state.body.Position.Z)
+		state.model:PivotTo(CFrame.lookAt(pos, pos + forwardFlat, Vector3.yAxis))
+	end
 	updatePromptAction(state)
 
 	state.charConn = player.CharacterAdded:Connect(function(character)
