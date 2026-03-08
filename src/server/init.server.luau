@@ -102,6 +102,8 @@ local BOMB_SILO_DRAIN_BOMBS = 1.5
 local MAX_PLANE_HEALTH = 100
 local GUN_PLANE_DAMAGE = 8
 local BOMB_PLANE_DAMAGE = 40
+local LAST_TWO_REWARD = 250
+local CURRENCY_STAT_NAME = "Currency"
 local GUN_SOUND_ID = "rbxassetid://2920959"
 local BOMB_DROP_SOUND_ID = "rbxassetid://9118823106"
 local BOMB_EXPLODE_SOUND_ID = "rbxassetid://138186576"
@@ -144,6 +146,7 @@ type PlaneState = {
 	airborneTime: number,
 	maneuverReady: boolean,
 	charConn: RBXScriptConnection?,
+	charDiedConn: RBXScriptConnection?,
 	lastGunShot: number,
 	lastBombDrop: number,
 	bullets: number,
@@ -158,10 +161,15 @@ type PlaneState = {
 	fuelSupply: number,
 	bulletSupply: number,
 	bombSupply: number,
+	eliminated: boolean,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
 local npcContainers: { Model } = {}
+local lastTwoRewardGranted = false
+
+local destroyPlane: (state: PlaneState) -> ()
+local eliminatePlayerFromMatch: (state: PlaneState, reason: string) -> ()
 
 local function getSlotPosition(slot: number): Vector3
 	local slotsPerRing = TARGET_TOTAL_COMBATANTS
@@ -170,6 +178,56 @@ local function getSlotPosition(slot: number): Vector3
 	local angle = (indexInRing / slotsPerRing) * math.pi * 2
 	local radius = ARENA_RADIUS + ring * EXTRA_RING_RADIUS_STEP
 	return ARENA_CENTER + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+end
+
+local function getOrCreateCurrencyStat(player: Player): IntValue
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if not leaderstats then
+		leaderstats = Instance.new("Folder")
+		leaderstats.Name = "leaderstats"
+		leaderstats.Parent = player
+	end
+	local stat = leaderstats:FindFirstChild(CURRENCY_STAT_NAME)
+	if stat and stat:IsA("IntValue") then
+		return stat
+	end
+	local currency = Instance.new("IntValue")
+	currency.Name = CURRENCY_STAT_NAME
+	currency.Value = 0
+	currency.Parent = leaderstats
+	return currency
+end
+
+local function getAliveStates(): { PlaneState }
+	local alive: { PlaneState } = {}
+	for _, st in pairs(statesByPlayer) do
+		if not st.eliminated then
+			table.insert(alive, st)
+		end
+	end
+	return alive
+end
+
+local function checkLastTwoRewards()
+	if lastTwoRewardGranted then
+		return
+	end
+	local totalContenders = 0
+	for _ in pairs(statesByPlayer) do
+		totalContenders += 1
+	end
+	if totalContenders < 3 then
+		return
+	end
+	local alive = getAliveStates()
+	if #alive ~= 2 then
+		return
+	end
+	lastTwoRewardGranted = true
+	for _, st in ipairs(alive) do
+		local currency = getOrCreateCurrencyStat(st.player)
+		currency.Value += LAST_TWO_REWARD
+	end
 end
 
 local function getUsedPlayerSlots(): { [number]: boolean }
@@ -255,6 +313,11 @@ local function isPilotingOwnPlane(state: PlaneState): boolean
 end
 
 local function updatePromptAction(state: PlaneState)
+	if state.eliminated then
+		state.prompt.Enabled = false
+		state.prompt.ActionText = "Out"
+		return
+	end
 	if state.destroyed then
 		state.prompt.Enabled = false
 		state.prompt.ActionText = "Destroyed"
@@ -489,6 +552,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		airborneTime = 0,
 		maneuverReady = false,
 		charConn = nil,
+		charDiedConn = nil,
 		lastGunShot = 0,
 		lastBombDrop = 0,
 		bullets = MAX_BULLETS,
@@ -503,6 +567,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		fuelSupply = INITIAL_BASE_FUEL_SUPPLY,
 		bulletSupply = INITIAL_BASE_BULLET_SUPPLY,
 		bombSupply = INITIAL_BASE_BOMB_SUPPLY,
+		eliminated = false,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -588,12 +653,28 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 				hrp.CFrame = state.spawnPoint.CFrame + Vector3.new(0, 3, 0)
 			end
 		end)
+		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 5)
+		if state.charDiedConn then
+			state.charDiedConn:Disconnect()
+			state.charDiedConn = nil
+		end
+		if humanoid and humanoid:IsA("Humanoid") then
+			state.charDiedConn = humanoid.Died:Connect(function()
+				eliminatePlayerFromMatch(state, "player")
+			end)
+		end
 	end)
 
 	if player.Character then
 		local hrp = player.Character:FindFirstChild("HumanoidRootPart")
 		if hrp and hrp:IsA("BasePart") then
 			hrp.CFrame = state.spawnPoint.CFrame + Vector3.new(0, 3, 0)
+		end
+		local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			state.charDiedConn = humanoid.Died:Connect(function()
+				eliminatePlayerFromMatch(state, "player")
+			end)
 		end
 	end
 
@@ -1120,7 +1201,7 @@ local function refreshAutolockTarget(shooter: PlaneState, cycleForward: boolean?
 	return candidates[idx].body
 end
 
-local function destroyPlane(state: PlaneState)
+destroyPlane = function(state: PlaneState)
 	if state.destroyed then
 		return
 	end
@@ -1145,6 +1226,25 @@ local function destroyPlane(state: PlaneState)
 	updatePromptAction(state)
 end
 
+eliminatePlayerFromMatch = function(state: PlaneState, reason: string)
+	if state.eliminated then
+		return
+	end
+	state.eliminated = true
+	destroyPlane(state)
+
+	local character = state.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 and reason ~= "player" then
+		humanoid.Health = 0
+	end
+
+	checkLastTwoRewards()
+	if #getAliveStates() <= 1 then
+		lastTwoRewardGranted = false
+	end
+end
+
 local function damagePlaneFromPart(hit: BasePart, damage: number)
 	local model = hit:FindFirstAncestorOfClass("Model")
 	local target = getStateByPlaneModel(model)
@@ -1162,7 +1262,7 @@ local function damagePlaneFromPart(hit: BasePart, damage: number)
 			explosion.Parent = workspace
 			createImpactFx(boomPos, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
 			playSoundAt(boomPos, BOMB_EXPLODE_SOUND_ID, 0.9, 1, 320)
-			destroyPlane(target)
+			eliminatePlayerFromMatch(target, "plane")
 		end
 		return
 	end
@@ -1192,6 +1292,9 @@ end
 
 local function fireGun(state: PlaneState)
 	if state.destroyed then
+		return
+	end
+	if state.eliminated then
 		return
 	end
 	if state.bullets < 1 then
@@ -1275,7 +1378,7 @@ local function doBombExplosion(position: Vector3, shooter: PlaneState?)
 			damagedPlaneStates[planeState.player] = true
 			planeState.planeHealth = math.max(0, planeState.planeHealth - BOMB_PLANE_DAMAGE)
 			if planeState.planeHealth <= 0 then
-				destroyPlane(planeState)
+				eliminatePlayerFromMatch(planeState, "plane")
 			end
 		end
 		if part:IsA("BasePart") then
@@ -1286,6 +1389,9 @@ end
 
 local function dropBomb(state: PlaneState)
 	if state.destroyed then
+		return
+	end
+	if state.eliminated then
 		return
 	end
 	if state.bombs < 1 then
@@ -1349,6 +1455,7 @@ local function dropBomb(state: PlaneState)
 end
 
 local function addPlayer(player: Player)
+	getOrCreateCurrencyStat(player)
 	local slot = acquirePlayerSlot()
 	local state = createIslandAndPlane(player, slot)
 	statesByPlayer[player] = state
@@ -1369,7 +1476,14 @@ local function removePlayer(player: Player)
 	if state.charConn then
 		state.charConn:Disconnect()
 	end
+	if state.charDiedConn then
+		state.charDiedConn:Disconnect()
+	end
 	statesByPlayer[player] = nil
+	if #getAliveStates() <= 1 then
+		lastTwoRewardGranted = false
+	end
+	checkLastTwoRewards()
 	refreshNpcFill()
 end
 
@@ -1386,6 +1500,9 @@ controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, actio
 		return
 	end
 	if state.destroyed then
+		return
+	end
+	if state.eliminated then
 		return
 	end
 
@@ -1413,6 +1530,9 @@ combatEvent.OnServerEvent:Connect(function(player, action)
 		return
 	end
 	if state.destroyed then
+		return
+	end
+	if state.eliminated then
 		return
 	end
 	if not isPilotingOwnPlane(state) then
