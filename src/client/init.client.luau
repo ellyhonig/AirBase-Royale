@@ -76,47 +76,20 @@ local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
 hud.AnchorPoint = Vector2.new(0.5, 0)
 hud.Position = UDim2.new(0.5, 0, 0.03, 0)
-hud.Size = UDim2.new(0, 340, 0, 56)
+hud.Size = UDim2.new(0, 360, 0, 52)
 hud.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
 hud.BackgroundTransparency = 0.25
 hud.BorderSizePixel = 0
 hud.Parent = gui
 
-local fuelBack = Instance.new("Frame")
-fuelBack.Name = "FuelBack"
-fuelBack.Position = UDim2.new(0, 12, 0, 12)
-fuelBack.Size = UDim2.new(0, 210, 0, 20)
-fuelBack.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
-fuelBack.BorderSizePixel = 0
-fuelBack.Parent = hud
-
-local fuelFill = Instance.new("Frame")
-fuelFill.Name = "FuelFill"
-fuelFill.Position = UDim2.fromOffset(0, 0)
-fuelFill.Size = UDim2.new(1, 0, 1, 0)
-fuelFill.BackgroundColor3 = Color3.fromRGB(65, 180, 80)
-fuelFill.BorderSizePixel = 0
-fuelFill.Parent = fuelBack
-
-local fuelText = Instance.new("TextLabel")
-fuelText.Name = "FuelText"
-fuelText.BackgroundTransparency = 1
-fuelText.Position = UDim2.new(0, 12, 0, 34)
-fuelText.Size = UDim2.new(0, 210, 0, 18)
-fuelText.TextXAlignment = Enum.TextXAlignment.Left
-fuelText.TextColor3 = Color3.fromRGB(240, 240, 240)
-fuelText.TextSize = 14
-fuelText.Text = "Fuel: 100%"
-fuelText.Parent = hud
-
 local statusText = Instance.new("TextLabel")
 statusText.Name = "StatusText"
 statusText.BackgroundTransparency = 1
-statusText.Position = UDim2.new(0, 230, 0, 8)
-statusText.Size = UDim2.new(0, 98, 0, 40)
-statusText.TextWrapped = true
+statusText.Position = UDim2.new(0, 12, 0, 8)
+statusText.Size = UDim2.new(1, -24, 0, 34)
+statusText.TextXAlignment = Enum.TextXAlignment.Left
 statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
-statusText.TextSize = 14
+statusText.TextSize = 18
 statusText.Text = "Grounded"
 statusText.Parent = hud
 
@@ -238,9 +211,9 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 
 	if input.KeyCode == Enum.KeyCode.W then
-		keyPitch = -1 -- W pulls down
+		keyPitch = -1
 	elseif input.KeyCode == Enum.KeyCode.S then
-		keyPitch = 1 -- S pulls up
+		keyPitch = 1
 	elseif input.KeyCode == Enum.KeyCode.A then
 		keyRoll = -1
 	elseif input.KeyCode == Enum.KeyCode.D then
@@ -276,14 +249,20 @@ gasButton.InputEnded:Connect(function(input)
 	end
 end)
 
-statusEvent.OnClientEvent:Connect(function(currentFuel, maxFuel, speedValue, groundedValue, refueling)
-	local fuelRatio = 0
+statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel)
+	local speedNum = math.floor((speedValue or 0) + 0.5)
+	local needNum = math.floor((liftoffSpeed or 0) + 0.5)
+	local fuelPct = 0
 	if maxFuel and maxFuel > 0 then
-		fuelRatio = math.clamp((currentFuel or 0) / maxFuel, 0, 1)
+		fuelPct = math.floor(math.clamp((fuelValue or 0) / maxFuel, 0, 1) * 100 + 0.5)
 	end
-	fuelFill.Size = UDim2.new(fuelRatio, 0, 1, 0)
-	fuelText.Text = string.format("Fuel: %d%%", math.floor(fuelRatio * 100 + 0.5))
-	statusText.Text = string.format("%s\nSPD %d%s", groundedValue and "Grounded" or "Airborne", math.floor(speedValue or 0), refueling and "\nRefueling" or "")
+	if liftoffReady then
+		statusText.Text = string.format("Liftoff Speed (%d / %d)  Fuel %d%%", speedNum, needNum, fuelPct)
+		statusText.TextColor3 = Color3.fromRGB(120, 255, 140)
+	else
+		statusText.Text = string.format("Grounded  (%d / %d)  Fuel %d%%", speedNum, needNum, fuelPct)
+		statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
 end)
 
 RunService.RenderStepped:Connect(function()
