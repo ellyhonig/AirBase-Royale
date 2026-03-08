@@ -78,6 +78,9 @@ local AUTOAIM_CONE_COS = math.cos(math.rad(18))
 local GUN_FIRE_COOLDOWN = 0.09
 local GUN_DAMAGE = 10
 local GUN_RANGE = 600
+local AUTOLOCK_CONE_LENGTH = 220
+local AUTOLOCK_CONE_HALF_ANGLE_DEG = 18
+local AUTOLOCK_CONE_TAN = math.tan(math.rad(AUTOLOCK_CONE_HALF_ANGLE_DEG))
 local BOMB_DROP_COOLDOWN = 0.6
 local BOMB_BLAST_RADIUS = 20
 local BOMB_DAMAGE = 45
@@ -139,6 +142,9 @@ type PlaneState = {
 	planeHealth: number,
 	planeSpawnPosition: Vector3,
 	destroyed: boolean,
+	boostFxLeft: ParticleEmitter,
+	boostFxRight: ParticleEmitter,
+	lockedTargetId: string?,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -310,6 +316,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	body.CanCollide = true
 	body.Anchored = true
 	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
+	body:SetAttribute("TargetId", "P_" .. tostring(player.UserId))
+	body:SetAttribute("PlaneHealth", MAX_PLANE_HEALTH)
+	body:SetAttribute("Destroyed", false)
 	body.Parent = planeModel
 
 	local wing = Instance.new("Part")
@@ -340,6 +349,50 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	weld.Part0 = body
 	weld.Part1 = seat
 	weld.Parent = body
+
+	local rearLeft = Instance.new("Attachment")
+	rearLeft.Name = "BoostLeft"
+	rearLeft.Position = Vector3.new(-1.1, 0, body.Size.Z * 0.5)
+	rearLeft.Parent = body
+
+	local rearRight = Instance.new("Attachment")
+	rearRight.Name = "BoostRight"
+	rearRight.Position = Vector3.new(1.1, 0, body.Size.Z * 0.5)
+	rearRight.Parent = body
+
+	local function makeBoostFx(att: Attachment): ParticleEmitter
+		local fx = Instance.new("ParticleEmitter")
+		fx.Name = "BoostFx"
+		fx.Enabled = false
+		fx.Rate = 70
+		fx.Lifetime = NumberRange.new(0.08, 0.16)
+		fx.Speed = NumberRange.new(24, 40)
+		fx.Rotation = NumberRange.new(-8, 8)
+		fx.RotSpeed = NumberRange.new(-35, 35)
+		fx.SpreadAngle = Vector2.new(8, 8)
+		fx.Acceleration = Vector3.new(0, 3, 0)
+		fx.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.8),
+			NumberSequenceKeypoint.new(0.25, 1.3),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		fx.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0.6, 0.3),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		fx.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 245, 170)),
+			ColorSequenceKeypoint.new(0.3, Color3.fromRGB(255, 150, 70)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 120, 120)),
+		})
+		fx.EmissionDirection = Enum.NormalId.Back
+		fx.Parent = att
+		return fx
+	end
+
+	local boostFxLeft = makeBoostFx(rearLeft)
+	local boostFxRight = makeBoostFx(rearRight)
 
 	planeModel.PrimaryPart = body
 
@@ -393,6 +446,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		planeHealth = MAX_PLANE_HEALTH,
 		planeSpawnPosition = body.Position,
 		destroyed = false,
+		boostFxLeft = boostFxLeft,
+		boostFxRight = boostFxRight,
+		lockedTargetId = nil,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -447,7 +503,8 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 			state.bombs,
 			MAX_BOMBS,
 			state.planeHealth,
-			MAX_PLANE_HEALTH
+			MAX_PLANE_HEALTH,
+			state.lockedTargetId
 		)
 		resetGroundState(state)
 		updatePromptAction(state)
@@ -562,6 +619,9 @@ local function createNpcIslandAndPlane(slot: number, npcIndex: number): Model
 	body.CanCollide = true
 	body.Anchored = true
 	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
+	body:SetAttribute("TargetId", "N_" .. tostring(npcIndex))
+	body:SetAttribute("PlaneHealth", MAX_PLANE_HEALTH)
+	body:SetAttribute("Destroyed", false)
 	body.Parent = planeModel
 
 	local wing = Instance.new("Part")
@@ -742,6 +802,111 @@ local function getStateByPlaneModel(model: Model?): PlaneState?
 	return nil
 end
 
+local function isPlaneBodyInAutolockCone(shooter: PlaneState, targetBody: BasePart): boolean
+	if targetBody == shooter.body then
+		return false
+	end
+	if targetBody:GetAttribute("Destroyed") == true then
+		return false
+	end
+	local body = shooter.body
+	local origin = body.Position + body.CFrame.LookVector * 8 + body.CFrame.UpVector * 1.2
+	local forward = body.CFrame.LookVector
+
+	local center = targetBody.Position
+	local ext = targetBody.Size * 0.5
+	local radius = math.sqrt(ext.X * ext.X + ext.Y * ext.Y + ext.Z * ext.Z)
+	local toCenter = center - origin
+	local along = toCenter:Dot(forward)
+	if along < -radius or along > AUTOLOCK_CONE_LENGTH + radius then
+		return false
+	end
+	local radial = (toCenter - forward * along).Magnitude
+	local coneRadius = math.max(0, along) * AUTOLOCK_CONE_TAN
+	return radial <= coneRadius + radius
+end
+
+type LockCandidate = { id: string, body: BasePart, distance: number }
+
+local function getAutolockCandidates(shooter: PlaneState): { LockCandidate }
+	local candidates: { LockCandidate } = {}
+	for _, st in pairs(statesByPlayer) do
+		if st ~= shooter and not st.destroyed and isPlaneBodyInAutolockCone(shooter, st.body) then
+			local id = st.body:GetAttribute("TargetId")
+			if typeof(id) == "string" then
+				table.insert(candidates, { id = id, body = st.body, distance = (st.body.Position - shooter.body.Position).Magnitude })
+			end
+		end
+	end
+	for _, npcModel in ipairs(npcContainers) do
+		local plane = npcModel:FindFirstChild("Plane")
+		local body = plane and plane:FindFirstChild("Body")
+		if body and body:IsA("BasePart") and isPlaneBodyInAutolockCone(shooter, body) then
+			local id = body:GetAttribute("TargetId")
+			if typeof(id) == "string" then
+				table.insert(candidates, { id = id, body = body, distance = (body.Position - shooter.body.Position).Magnitude })
+			end
+		end
+	end
+	table.sort(candidates, function(a, b)
+		return a.distance < b.distance
+	end)
+	return candidates
+end
+
+local function getLockBodyById(targetId: string?): BasePart?
+	if not targetId then
+		return nil
+	end
+	for _, st in pairs(statesByPlayer) do
+		if st.body:GetAttribute("TargetId") == targetId then
+			return st.body
+		end
+	end
+	for _, npcModel in ipairs(npcContainers) do
+		local plane = npcModel:FindFirstChild("Plane")
+		local body = plane and plane:FindFirstChild("Body")
+		if body and body:IsA("BasePart") and body:GetAttribute("TargetId") == targetId then
+			return body
+		end
+	end
+	return nil
+end
+
+local function refreshAutolockTarget(shooter: PlaneState, cycleForward: boolean?): BasePart?
+	local candidates = getAutolockCandidates(shooter)
+	if #candidates == 0 then
+		shooter.lockedTargetId = nil
+		return nil
+	end
+	if not cycleForward then
+		if shooter.lockedTargetId then
+			for _, c in ipairs(candidates) do
+				if c.id == shooter.lockedTargetId then
+					return c.body
+				end
+			end
+		end
+		shooter.lockedTargetId = candidates[1].id
+		return candidates[1].body
+	end
+
+	local idx = 1
+	if shooter.lockedTargetId then
+		for i, c in ipairs(candidates) do
+			if c.id == shooter.lockedTargetId then
+				idx = i + 1
+				break
+			end
+		end
+	end
+	if idx > #candidates then
+		idx = 1
+	end
+	shooter.lockedTargetId = candidates[idx].id
+	return candidates[idx].body
+end
+
 local function destroyPlane(state: PlaneState)
 	if state.destroyed then
 		return
@@ -757,7 +922,12 @@ local function destroyPlane(state: PlaneState)
 	state.throttleInput = 0
 	state.bullets = 0
 	state.bombs = 0
+	state.lockedTargetId = nil
 	state.body.Color = Color3.fromRGB(40, 40, 40)
+	state.body:SetAttribute("Destroyed", true)
+	state.body:SetAttribute("PlaneHealth", 0)
+	state.boostFxLeft.Enabled = false
+	state.boostFxRight.Enabled = false
 	resetGroundState(state)
 	updatePromptAction(state)
 end
@@ -765,22 +935,45 @@ end
 local function damagePlaneFromPart(hit: BasePart, damage: number)
 	local model = hit:FindFirstAncestorOfClass("Model")
 	local target = getStateByPlaneModel(model)
-	if not target then
+	if target then
+		target.planeHealth = math.max(0, target.planeHealth - damage)
+		target.body:SetAttribute("PlaneHealth", target.planeHealth)
+		if target.planeHealth <= 0 then
+			local boomPos = target.body.Position + Vector3.new(0, 1.5, 0)
+			local explosion = Instance.new("Explosion")
+			explosion.Position = boomPos
+			explosion.BlastRadius = 10
+			explosion.BlastPressure = 0
+			explosion.DestroyJointRadiusPercent = 0
+			explosion.ExplosionType = Enum.ExplosionType.NoCraters
+			explosion.Parent = workspace
+			createImpactFx(boomPos, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
+			playSoundAt(boomPos, BOMB_EXPLODE_SOUND_ID, 0.9, 1, 320)
+			destroyPlane(target)
+		end
 		return
 	end
-	target.planeHealth = math.max(0, target.planeHealth - damage)
-	if target.planeHealth <= 0 then
-		local boomPos = target.body.Position + Vector3.new(0, 1.5, 0)
-		local explosion = Instance.new("Explosion")
-		explosion.Position = boomPos
-		explosion.BlastRadius = 10
-		explosion.BlastPressure = 0
-		explosion.DestroyJointRadiusPercent = 0
-		explosion.ExplosionType = Enum.ExplosionType.NoCraters
-		explosion.Parent = workspace
-		createImpactFx(boomPos, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
-		playSoundAt(boomPos, BOMB_EXPLODE_SOUND_ID, 0.9, 1, 320)
-		destroyPlane(target)
+
+	local body = if hit:IsA("BasePart") then hit else nil
+	if not body then
+		return
+	end
+	local planeHealthAttr = body:GetAttribute("PlaneHealth")
+	if typeof(planeHealthAttr) ~= "number" then
+		return
+	end
+	local newHealth = math.max(0, (planeHealthAttr :: number) - damage)
+	body:SetAttribute("PlaneHealth", newHealth)
+	if newHealth <= 0 then
+		body:SetAttribute("Destroyed", true)
+		body.Color = Color3.fromRGB(40, 40, 40)
+		local seat = model and model:FindFirstChild("PilotSeat")
+		if seat and seat:IsA("Seat") then
+			seat.Disabled = true
+			if seat.Occupant then
+				seat.Occupant.Sit = false
+			end
+		end
 	end
 end
 
@@ -801,6 +994,17 @@ local function fireGun(state: PlaneState)
 	local body = state.body
 	local origin = body.Position + body.CFrame.LookVector * 8 + body.CFrame.UpVector * 1.2
 	local forward = body.CFrame.LookVector
+	local lockBody = refreshAutolockTarget(state, false)
+	if lockBody then
+		local hitPos = lockBody.Position + Vector3.new(0, 1.2, 0)
+		createTracer(origin, hitPos, Color3.fromRGB(255, 245, 120))
+		createImpactFx(origin, Color3.fromRGB(255, 230, 90), 0.9, 0.06)
+		createImpactFx(hitPos, Color3.fromRGB(255, 180, 70), 1.2, 0.1)
+		damagePlaneFromPart(lockBody, GUN_PLANE_DAMAGE)
+		playSoundAt(origin, GUN_SOUND_ID, 0.3, 1.1, 170)
+		return
+	end
+
 	local targetRoot = getAutoAimTarget(state, origin, forward)
 	local shootDir = if targetRoot then (targetRoot.Position - origin).Unit else forward
 
@@ -1000,12 +1204,16 @@ combatEvent.OnServerEvent:Connect(function(player, action)
 		fireGun(state)
 	elseif action == "bomb" then
 		dropBomb(state)
+	elseif action == "cycleTarget" then
+		refreshAutolockTarget(state, true)
 	end
 end)
 
 RunService.Heartbeat:Connect(function(dt)
 	for _, state in pairs(statesByPlayer) do
 		if not state.seat.Occupant then
+			state.boostFxLeft.Enabled = false
+			state.boostFxRight.Enabled = false
 			continue
 		end
 
@@ -1014,6 +1222,8 @@ RunService.Heartbeat:Connect(function(dt)
 			if occupant then
 				occupant.Sit = false
 			end
+			state.boostFxLeft.Enabled = false
+			state.boostFxRight.Enabled = false
 			continue
 		end
 
@@ -1184,6 +1394,11 @@ RunService.Heartbeat:Connect(function(dt)
 			state.model:PivotTo(baseCFrame * CFrame.Angles(0, 0, rollVisual))
 		end
 
+		local boostActive = (not state.destroyed) and state.throttleInput > 0.05 and state.fuel > 0
+		state.boostFxLeft.Enabled = boostActive
+		state.boostFxRight.Enabled = boostActive
+		refreshAutolockTarget(state, false)
+
 		local liftoffReady = state.speed >= TAKEOFF_SPEED
 		state.statusTick += dt
 		if state.statusTick >= 0.1 then
@@ -1203,7 +1418,8 @@ RunService.Heartbeat:Connect(function(dt)
 				state.bombs,
 				MAX_BOMBS,
 				state.planeHealth,
-				MAX_PLANE_HEALTH
+				MAX_PLANE_HEALTH,
+				state.lockedTargetId
 			)
 		end
 	end

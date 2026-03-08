@@ -28,6 +28,7 @@ local groundedState = true
 local maneuverReady = false
 local inWaterState = false
 local swimStateCooldown = 0
+local lockedTargetId: string? = nil
 
 local AUTOAIM_CONE_LENGTH = 220
 local AUTOAIM_CONE_ANGLE_DEG = 18
@@ -298,6 +299,18 @@ local function getPilotBody(): BasePart?
 	return nil
 end
 
+local function getPlaneBodyByTargetId(targetId: string?): BasePart?
+	if not targetId then
+		return nil
+	end
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if inst:IsA("BasePart") and inst.Name == "Body" and inst:GetAttribute("TargetId") == targetId then
+			return inst
+		end
+	end
+	return nil
+end
+
 local function getCharacterHumanoidAndRoot(): (Humanoid?, BasePart?)
 	local character = player.Character
 	if not character then
@@ -420,32 +433,11 @@ local function updateDebugAutoAimCone(planeBody: BasePart)
 		setLinePart(debugRing[i], a, b)
 	end
 
-	local bestRoot: BasePart? = nil
-	local bestDot = AUTOAIM_CONE_COS
-	for _, other in ipairs(Players:GetPlayers()) do
-		if other ~= player then
-			local ch = other.Character
-			local root = ch and ch:FindFirstChild("HumanoidRootPart")
-			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-			if root and root:IsA("BasePart") and hum and hum.Health > 0 then
-				local toTarget = root.Position - origin
-				local dist = toTarget.Magnitude
-				if dist > 0 and dist <= coneLength then
-					local dir = toTarget / dist
-					local dot = forward:Dot(dir)
-					if dot >= AUTOAIM_CONE_COS and dot >= bestDot then
-						bestDot = dot
-						bestRoot = root
-					end
-				end
-			end
-		end
-	end
-
 	if debugTargetMarker then
-		if bestRoot then
+		local lockedBody = getPlaneBodyByTargetId(lockedTargetId)
+		if lockedBody then
 			debugTargetMarker.Transparency = 0.05
-			debugTargetMarker.Position = bestRoot.Position + Vector3.new(0, 2.6, 0)
+			debugTargetMarker.Position = lockedBody.Position + Vector3.new(0, 2.6, 0)
 		else
 			debugTargetMarker.Transparency = 1
 		end
@@ -626,6 +618,11 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 
+	if isPiloting() and DEBUG_MODES[debugModeIndex] == "Cone" and (input.KeyCode == Enum.KeyCode.Q or input.UserInputType == Enum.UserInputType.MouseButton2) then
+		combatEvent:FireServer("cycleTarget")
+		return
+	end
+
 	if gameProcessed then
 		return
 	end
@@ -691,10 +688,12 @@ statusEvent.OnClientEvent:Connect(function(
 	bombsValue,
 	maxBombsValue,
 	planeHealthValue,
-	maxPlaneHealthValue
+	maxPlaneHealthValue,
+	lockedTargetIdValue
 )
 	groundedState = groundedValue == true
 	maneuverReady = maneuverReadyValue == true
+	lockedTargetId = if typeof(lockedTargetIdValue) == "string" then lockedTargetIdValue else nil
 	local speedNum = math.floor((speedValue or 0) + 0.5)
 	local needNum = math.floor((liftoffSpeed or 0) + 0.5)
 	local fuelPct = 0
@@ -882,6 +881,7 @@ RunService.RenderStepped:Connect(function(dt)
 	else
 		hideDebugCone()
 		hideBombPreview()
+		lockedTargetId = nil
 	end
 
 	-- Ocean behavior: when out of plane and low over ocean, float and force swim state.
