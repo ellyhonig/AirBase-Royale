@@ -19,6 +19,7 @@ local pilotCameraActive = false
 local prevMinZoom = player.CameraMinZoomDistance
 local prevMaxZoom = player.CameraMaxZoomDistance
 local sHoldTimer = 0
+local wHoldTimer = 0
 local birdseyeActive = false
 
 local gui = Instance.new("ScreenGui")
@@ -320,6 +321,7 @@ RunService.RenderStepped:Connect(function(dt)
 		player.CameraMaxZoomDistance = prevMaxZoom
 		camera.CameraType = Enum.CameraType.Custom
 		sHoldTimer = 0
+		wHoldTimer = 0
 		birdseyeActive = false
 	end
 
@@ -328,14 +330,21 @@ RunService.RenderStepped:Connect(function(dt)
 	local sendThrottle = UserInputService.TouchEnabled and touchThrottle or keyThrottle
 
 	if pilotCameraActive then
-		local holdingSOnly = sendPitch > 0.85 and math.abs(sendRoll) < 0.12
-		if holdingSOnly then
+		local holdingSOnlyWithGas = sendPitch > 0.85 and math.abs(sendRoll) < 0.12 and sendThrottle > 0.1
+		local holdingWOnly = sendPitch < -0.85 and math.abs(sendRoll) < 0.12
+		if holdingSOnlyWithGas then
 			sHoldTimer += dt
 		else
 			sHoldTimer = 0
 		end
 
-		local shouldBirdseye = sHoldTimer >= 1
+		if holdingWOnly then
+			wHoldTimer += dt
+		else
+			wHoldTimer = 0
+		end
+
+		local shouldBirdseye = sHoldTimer >= 1 or wHoldTimer >= 1
 		if shouldBirdseye and not birdseyeActive then
 			birdseyeActive = true
 			camera.CameraType = Enum.CameraType.Scriptable

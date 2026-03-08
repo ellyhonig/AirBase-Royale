@@ -90,6 +90,7 @@ local speed = 0
 local yaw = 0
 local pitchAngle = 0
 local gForceLiftCharge = 0
+local gForceDiveCharge = 0
 local verticalSpeed = 0
 local visualBank = 0
 local statusTick = 0
@@ -117,8 +118,9 @@ local PITCH_RESPONSE = math.rad(42)
 local NORMAL_MAX_PITCH_UP = math.rad(25)
 local POWERED_MAX_PITCH_UP = math.rad(85)
 local MAX_DIVE_PITCH = math.rad(25)
+local MAX_DIVEBOMB_PITCH = math.rad(85)
 local GFORCE_BUILD_TIME = 3
-local GFORCE_DECAY_TIME = 3.2
+local GFORCE_DECAY_TIME = 3
 local CLIMB_ACCEL = 16
 local DIVE_ACCEL = 18
 local GLIDE_SINK = 3.2
@@ -161,6 +163,7 @@ local function resetGroundState()
 	speed = 0
 	pitchAngle = 0
 	gForceLiftCharge = 0
+	gForceDiveCharge = 0
 	verticalSpeed = 0
 	visualBank = 0
 	grounded = true
@@ -291,20 +294,29 @@ RunService.Heartbeat:Connect(function(dt)
 			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
 		end
 
+		local diveEngaged = pitchInput < -0.1 and math.abs(steerInput) < 0.15 and speed >= TAKEOFF_SPEED
+		if diveEngaged then
+			gForceDiveCharge = math.min(1, gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
+		else
+			gForceDiveCharge = math.max(0, gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
+		end
+
 		local effectiveMaxPitchUp = NORMAL_MAX_PITCH_UP + (POWERED_MAX_PITCH_UP - NORMAL_MAX_PITCH_UP) * gForceLiftCharge
+		local effectiveMaxDivePitch = MAX_DIVE_PITCH + (MAX_DIVEBOMB_PITCH - MAX_DIVE_PITCH) * gForceDiveCharge
 
 		if speed < TAKEOFF_SPEED then
 			pitchAngle += (0 - pitchAngle) * math.min(1, dt * 3.5)
 			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
+			gForceDiveCharge = math.max(0, gForceDiveCharge - (dt / GFORCE_DECAY_TIME))
 			verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - speed / TAKEOFF_SPEED)) * dt
 		else
 			local targetPitch = 0
 			if pitchInput >= 0 then
 				targetPitch = pitchInput * effectiveMaxPitchUp
 			else
-				targetPitch = pitchInput * MAX_DIVE_PITCH
+				targetPitch = pitchInput * effectiveMaxDivePitch
 			end
-			targetPitch = math.clamp(targetPitch, -MAX_DIVE_PITCH, effectiveMaxPitchUp)
+			targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
 			pitchAngle += (targetPitch - pitchAngle) * math.min(1, dt * 3)
 			if pitchInput >= 0 then
 				verticalSpeed += pitchInput * CLIMB_ACCEL * speedRatio * dt
