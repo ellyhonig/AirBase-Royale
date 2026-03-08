@@ -92,8 +92,10 @@ local BOMB_DROP_SOUND_ID = "rbxassetid://9118823106"
 local BOMB_EXPLODE_SOUND_ID = "rbxassetid://138186576"
 
 local ISLAND_SIZE = Vector3.new(130, 10, 130)
-local ISLAND_SPACING = 450
-local ISLAND_START = Vector3.new(300, 5, 0)
+local TARGET_TOTAL_COMBATANTS = 16
+local ARENA_CENTER = Vector3.new(0, 5, 0)
+local ARENA_RADIUS = 900
+local EXTRA_RING_RADIUS_STEP = 360
 
 type PlaneState = {
 	player: Player,
@@ -133,12 +135,37 @@ type PlaneState = {
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
-local nextSlot = 0
+local npcContainers: { Model } = {}
 
 local function getSlotPosition(slot: number): Vector3
-	local col = slot % 4
-	local row = math.floor(slot / 4)
-	return ISLAND_START + Vector3.new(col * ISLAND_SPACING, 0, row * ISLAND_SPACING)
+	local slotsPerRing = TARGET_TOTAL_COMBATANTS
+	local ring = math.floor(slot / slotsPerRing)
+	local indexInRing = slot % slotsPerRing
+	local angle = (indexInRing / slotsPerRing) * math.pi * 2
+	local radius = ARENA_RADIUS + ring * EXTRA_RING_RADIUS_STEP
+	return ARENA_CENTER + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+end
+
+local function getUsedPlayerSlots(): { [number]: boolean }
+	local used: { [number]: boolean } = {}
+	for _, st in pairs(statesByPlayer) do
+		used[st.slot] = true
+	end
+	return used
+end
+
+local function acquirePlayerSlot(): number
+	local used = getUsedPlayerSlots()
+	for slot = 0, TARGET_TOTAL_COMBATANTS - 1 do
+		if not used[slot] then
+			return slot
+		end
+	end
+	local slot = TARGET_TOTAL_COMBATANTS
+	while used[slot] do
+		slot += 1
+	end
+	return slot
 end
 
 local function getGroundY(state: PlaneState, worldPos: Vector3): number
@@ -218,7 +245,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	island.Name = "Island"
 	island.Anchored = true
 	island.Shape = Enum.PartType.Cylinder
-	island.Size = Vector3.new(ISLAND_SIZE.Y, 120, 120)
+	island.Size = Vector3.new(ISLAND_SIZE.Y, 240, 240)
 	island.Position = islandCenter + Vector3.new(0, 1.5, 0)
 	island.CFrame = CFrame.new(island.Position) * CFrame.Angles(0, 0, math.rad(90))
 	island.TopSurface = Enum.SurfaceType.Smooth
@@ -238,7 +265,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	spawnPoint.Transparency = 0.25
 	spawnPoint.Material = Enum.Material.Neon
 	spawnPoint.Color = Color3.fromRGB(255, 235, 120)
-	spawnPoint.Position = Vector3.new(island.Position.X, topY + 1.5, island.Position.Z - 26)
+	spawnPoint.Position = Vector3.new(island.Position.X, topY + 1.5, island.Position.Z - 52)
 	spawnPoint.Parent = islandModel
 
 	local refuelZone = Instance.new("Part")
@@ -268,7 +295,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = Vector3.new(island.Position.X + 10, topY + 1, island.Position.Z - 8)
+	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
 	body.Parent = planeModel
 
 	local wing = Instance.new("Part")
@@ -423,6 +450,161 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	end
 
 	return state
+end
+
+local function createNpcDummy(name: string, worldPosition: Vector3): Model
+	local model = Instance.new("Model")
+	model.Name = name
+	model.Parent = workspace
+
+	local hrp = Instance.new("Part")
+	hrp.Name = "HumanoidRootPart"
+	hrp.Size = Vector3.new(2, 2, 1)
+	hrp.Transparency = 1
+	hrp.CanCollide = false
+	hrp.Anchored = false
+	hrp.Position = worldPosition
+	hrp.Parent = model
+
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Size = Vector3.new(2, 1, 1)
+	head.Color = Color3.fromRGB(236, 195, 165)
+	head.CanCollide = false
+	head.Anchored = false
+	head.Position = worldPosition + Vector3.new(0, 2, 0)
+	head.Parent = model
+
+	local torso = Instance.new("Part")
+	torso.Name = "Torso"
+	torso.Size = Vector3.new(2, 2, 1)
+	torso.Color = Color3.fromRGB(40, 120, 180)
+	torso.CanCollide = false
+	torso.Anchored = false
+	torso.Position = worldPosition + Vector3.new(0, 0.5, 0)
+	torso.Parent = model
+
+	local function weld(a: BasePart, b: BasePart, c0: CFrame)
+		local m = Instance.new("Motor6D")
+		m.Part0 = a
+		m.Part1 = b
+		m.C0 = c0
+		m.Parent = a
+	end
+
+	weld(torso, head, CFrame.new(0, 1.5, 0))
+	weld(hrp, torso, CFrame.new(0, 0, 0))
+
+	local humanoid = Instance.new("Humanoid")
+	humanoid.Name = "Humanoid"
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.Parent = model
+
+	model.PrimaryPart = hrp
+	model:PivotTo(CFrame.new(worldPosition))
+	return model
+end
+
+local function createNpcIslandAndPlane(slot: number, npcIndex: number): Model
+	local islandCenter = getSlotPosition(slot)
+	local container = Instance.new("Model")
+	container.Name = string.format("NPC_%02d", npcIndex)
+	container.Parent = workspace
+
+	local island = Instance.new("Part")
+	island.Name = "Island"
+	island.Anchored = true
+	island.Shape = Enum.PartType.Cylinder
+	island.Size = Vector3.new(ISLAND_SIZE.Y, 240, 240)
+	island.Position = islandCenter + Vector3.new(0, 1.5, 0)
+	island.CFrame = CFrame.new(island.Position) * CFrame.Angles(0, 0, math.rad(90))
+	island.TopSurface = Enum.SurfaceType.Smooth
+	island.BottomSurface = Enum.SurfaceType.Smooth
+	island.Material = Enum.Material.Grass
+	island.Color = Color3.fromRGB(96, 140, 84)
+	island.Parent = container
+
+	local topY = island.Position.Y + island.Size.X * 0.5
+
+	local planeModel = Instance.new("Model")
+	planeModel.Name = "Plane"
+	planeModel.Parent = container
+
+	local body = Instance.new("Part")
+	body.Name = "Body"
+	body.Size = Vector3.new(7, 2, 18)
+	body.Color = Color3.fromRGB(70, 70, 70)
+	body.TopSurface = Enum.SurfaceType.Smooth
+	body.BottomSurface = Enum.SurfaceType.Smooth
+	body.CanCollide = true
+	body.Anchored = true
+	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
+	body.Parent = planeModel
+
+	local wing = Instance.new("Part")
+	wing.Name = "Wing"
+	wing.Size = Vector3.new(18, 1, 4)
+	wing.Color = Color3.fromRGB(85, 85, 85)
+	wing.TopSurface = Enum.SurfaceType.Smooth
+	wing.BottomSurface = Enum.SurfaceType.Smooth
+	wing.Anchored = true
+	wing.CanCollide = false
+	wing.CanTouch = false
+	wing.CanQuery = false
+	wing.Massless = true
+	wing.CastShadow = false
+	wing.CFrame = body.CFrame
+	wing.Parent = planeModel
+
+	local seat = Instance.new("Seat")
+	seat.Name = "PilotSeat"
+	seat.Size = Vector3.new(2, 1, 2)
+	seat.CFrame = body.CFrame * CFrame.new(0, 2, 0)
+	seat.CanCollide = false
+	seat.Anchored = true
+	seat.Parent = planeModel
+
+	local weldSeat = Instance.new("WeldConstraint")
+	weldSeat.Part0 = body
+	weldSeat.Part1 = seat
+	weldSeat.Parent = body
+
+	planeModel.PrimaryPart = body
+
+	local npc = createNpcDummy(string.format("NPCPilot_%02d", npcIndex), seat.Position + Vector3.new(0, 3, 0))
+	npc.Parent = container
+	local hum = npc:FindFirstChildOfClass("Humanoid")
+	if hum then
+		seat:Sit(hum)
+	end
+
+	return container
+end
+
+local function refreshNpcFill()
+	for _, model in ipairs(npcContainers) do
+		if model and model.Parent then
+			model:Destroy()
+		end
+	end
+	npcContainers = {}
+
+	local desiredNpcCount = math.max(0, TARGET_TOTAL_COMBATANTS - #Players:GetPlayers())
+	if desiredNpcCount <= 0 then
+		return
+	end
+
+	local used = getUsedPlayerSlots()
+	local spawned = 0
+	for slot = 0, TARGET_TOTAL_COMBATANTS - 1 do
+		if not used[slot] then
+			spawned += 1
+			table.insert(npcContainers, createNpcIslandAndPlane(slot, spawned))
+			if spawned >= desiredNpcCount then
+				break
+			end
+		end
+	end
 end
 
 local function createTracer(a: Vector3, b: Vector3, color: Color3)
@@ -651,10 +833,10 @@ local function dropBomb(state: PlaneState)
 end
 
 local function addPlayer(player: Player)
-	local slot = nextSlot
-	nextSlot += 1
+	local slot = acquirePlayerSlot()
 	local state = createIslandAndPlane(player, slot)
 	statesByPlayer[player] = state
+	refreshNpcFill()
 end
 
 local function removePlayer(player: Player)
@@ -672,6 +854,7 @@ local function removePlayer(player: Player)
 		state.charConn:Disconnect()
 	end
 	statesByPlayer[player] = nil
+	refreshNpcFill()
 end
 
 Players.PlayerAdded:Connect(addPlayer)
@@ -679,6 +862,7 @@ Players.PlayerRemoving:Connect(removePlayer)
 for _, player in ipairs(Players:GetPlayers()) do
 	addPlayer(player)
 end
+refreshNpcFill()
 
 controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, action)
 	local state = statesByPlayer[player]
