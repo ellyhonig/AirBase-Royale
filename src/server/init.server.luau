@@ -505,12 +505,13 @@ local function updatePromptAction(state: PlaneState)
 		state.prompt.ActionText = "Destroyed"
 		return
 	end
-	state.prompt.Enabled = true
-	if isPilotingOwnPlane(state) then
-		state.prompt.ActionText = "Exit Plane"
-	else
+	if state.seat.Occupant then
+		state.prompt.Enabled = false
 		state.prompt.ActionText = "Enter Plane"
+		return
 	end
+	state.prompt.Enabled = true
+	state.prompt.ActionText = "Enter Plane"
 end
 
 local function createIslandAndPlane(player: Player, slot: number): PlaneState

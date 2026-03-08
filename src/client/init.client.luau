@@ -132,6 +132,37 @@ local function setGasButtonVisual(on: boolean)
 end
 setGasButtonVisual(false)
 
+local switchWeaponButton = Instance.new("TextButton")
+switchWeaponButton.Name = "SwitchWeaponButton"
+switchWeaponButton.AnchorPoint = Vector2.new(0.5, 0.5)
+switchWeaponButton.Position = UDim2.new(0.74, 0, 0.76, 0)
+switchWeaponButton.Size = UDim2.new(0, 108, 0, 42)
+switchWeaponButton.BackgroundColor3 = Color3.fromRGB(45, 45, 70)
+switchWeaponButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+switchWeaponButton.Text = "SWITCH"
+switchWeaponButton.TextScaled = true
+switchWeaponButton.Visible = UserInputService.TouchEnabled
+switchWeaponButton.Parent = gui
+
+local currentWeaponLabel = Instance.new("TextLabel")
+currentWeaponLabel.Name = "CurrentWeaponLabel"
+currentWeaponLabel.AnchorPoint = Vector2.new(0, 0.5)
+currentWeaponLabel.Position = UDim2.new(0.79, 0, 0.76, 0)
+currentWeaponLabel.Size = UDim2.new(0, 180, 0, 34)
+currentWeaponLabel.BackgroundTransparency = 1
+currentWeaponLabel.TextXAlignment = Enum.TextXAlignment.Left
+currentWeaponLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+currentWeaponLabel.TextScaled = true
+currentWeaponLabel.Visible = UserInputService.TouchEnabled
+currentWeaponLabel.Parent = gui
+
+local function updateWeaponUi()
+	local mode = DEBUG_MODES[debugModeIndex]
+	local weapon = if mode == "Bomb" then "Bombs" else "Gun"
+	currentWeaponLabel.Text = "Weapon: " .. weapon
+end
+updateWeaponUi()
+
 local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
 hud.AnchorPoint = Vector2.new(1, 0)
@@ -399,6 +430,29 @@ local function updateTouchModeUi(piloting: boolean)
 	local showFlight = visible and (not groundedState)
 	touchFlightFrame.Visible = showFlight
 	touchGroundFrame.Visible = visible and (not showFlight)
+	ejectButton.Visible = visible
+	gasButton.Visible = visible
+	switchWeaponButton.Visible = visible
+	currentWeaponLabel.Visible = visible
+end
+
+local function setJumpButtonVisible(visible: boolean)
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return
+	end
+	local touchGui = playerGui:FindFirstChild("TouchGui")
+	if not touchGui then
+		return
+	end
+	local controlFrame = touchGui:FindFirstChild("TouchControlFrame")
+	if not controlFrame then
+		return
+	end
+	local jumpButton = controlFrame:FindFirstChild("JumpButton")
+	if jumpButton and jumpButton:IsA("GuiObject") then
+		jumpButton.Visible = visible
+	end
 end
 
 local function isPiloting(): boolean
@@ -995,7 +1049,10 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 
-	if input.UserInputType == Enum.UserInputType.MouseButton1 and isPiloting() then
+	if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and isPiloting() then
+		if gameProcessed then
+			return
+		end
 		local mode = DEBUG_MODES[debugModeIndex]
 		local now = os.clock()
 		local cooldown = mode == "Bomb" and BOMB_CLICK_COOLDOWN or GUN_CLICK_COOLDOWN
@@ -1015,6 +1072,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 
 	if input.KeyCode == Enum.KeyCode.Tab and isPiloting() then
 		debugModeIndex = (debugModeIndex % #DEBUG_MODES) + 1
+		updateWeaponUi()
 		return
 	end
 
@@ -1044,7 +1102,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		mouseFireHeld = false
 	end
 	if input.KeyCode == Enum.KeyCode.Space then
@@ -1066,6 +1124,14 @@ gasButton.Activated:Connect(function()
 	touchGasLatched = not touchGasLatched
 	touchThrottle = if touchGasLatched then 1 else 0
 	setGasButtonVisual(touchGasLatched)
+end)
+
+switchWeaponButton.Activated:Connect(function()
+	if not isPiloting() then
+		return
+	end
+	debugModeIndex = (debugModeIndex % #DEBUG_MODES) + 1
+	updateWeaponUi()
 end)
 
 statusEvent.OnClientEvent:Connect(function(
@@ -1148,6 +1214,7 @@ RunService.RenderStepped:Connect(function(dt)
 	local piloting = isPiloting()
 	hud.Visible = piloting
 	updateTouchModeUi(piloting)
+	setJumpButtonVisible(not piloting)
 
 	if piloting and not pilotCameraActive then
 		pilotCameraActive = true
