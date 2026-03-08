@@ -17,6 +17,7 @@ local keyPitch = 0
 local keyRoll = 0
 local keyThrottle = 0
 local touchThrottle = 0
+local touchGasLatched = false
 local pilotCameraActive = false
 local prevMinZoom = player.CameraMinZoomDistance
 local prevMaxZoom = player.CameraMaxZoomDistance
@@ -29,6 +30,7 @@ local maneuverReady = false
 local inWaterState = false
 local swimStateCooldown = 0
 local lockedTargetId: string? = nil
+local touchLiftoffReady = false
 
 local AUTOAIM_CONE_LENGTH = 220
 local AUTOAIM_CONE_ANGLE_DEG = 18
@@ -93,12 +95,14 @@ end
 
 local leftPad, leftKnob = makePad("LeftPad", 0.18)
 local rightPad, rightKnob = makePad("RightPad", 0.82)
+leftPad.Visible = false
+rightPad.Visible = false
 
 local ejectButton = Instance.new("TextButton")
 ejectButton.Name = "EjectButton"
-ejectButton.AnchorPoint = Vector2.new(0.5, 0.5)
-ejectButton.Position = UDim2.new(0.5, 0, 0.82, 0)
-ejectButton.Size = UDim2.new(0, 120, 0, 48)
+ejectButton.AnchorPoint = Vector2.new(1, 0)
+ejectButton.Position = UDim2.new(1, -12, 0, 12)
+ejectButton.Size = UDim2.new(0, 86, 0, 34)
 ejectButton.BackgroundColor3 = Color3.fromRGB(170, 45, 45)
 ejectButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 ejectButton.Text = "EJECT"
@@ -109,14 +113,25 @@ ejectButton.Parent = gui
 local gasButton = Instance.new("TextButton")
 gasButton.Name = "GasButton"
 gasButton.AnchorPoint = Vector2.new(0.5, 0.5)
-gasButton.Position = UDim2.new(0.5, 0, 0.92, 0)
+gasButton.Position = UDim2.new(0.84, 0, 0.92, 0)
 gasButton.Size = UDim2.new(0, 150, 0, 52)
 gasButton.BackgroundColor3 = Color3.fromRGB(45, 120, 55)
 gasButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-gasButton.Text = "GAS"
+gasButton.Text = "GAS OFF"
 gasButton.TextScaled = true
 gasButton.Visible = UserInputService.TouchEnabled
 gasButton.Parent = gui
+
+local function setGasButtonVisual(on: boolean)
+	if on then
+		gasButton.BackgroundColor3 = Color3.fromRGB(34, 180, 62)
+		gasButton.Text = "GAS ON"
+	else
+		gasButton.BackgroundColor3 = Color3.fromRGB(45, 120, 55)
+		gasButton.Text = "GAS OFF"
+	end
+end
+setGasButtonVisual(false)
 
 local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
@@ -240,6 +255,152 @@ local activeTouch = {
 	LeftPad = nil :: InputObject?,
 	RightPad = nil :: InputObject?,
 }
+
+local touchGroundButtons = {
+	forward = false,
+	back = false,
+	left = false,
+	right = false,
+}
+
+local touchFlightButtons = {
+	up = false,
+	down = false,
+	left = false,
+	right = false,
+}
+
+local touchButtonsContainer = Instance.new("Frame")
+touchButtonsContainer.Name = "TouchButtons"
+touchButtonsContainer.AnchorPoint = Vector2.new(0.5, 1)
+touchButtonsContainer.Position = UDim2.new(0.5, 0, 1, -34)
+touchButtonsContainer.Size = UDim2.new(1, -24, 0, 176)
+touchButtonsContainer.BackgroundTransparency = 1
+touchButtonsContainer.Visible = UserInputService.TouchEnabled
+touchButtonsContainer.Parent = gui
+
+local touchGroundFrame = Instance.new("Frame")
+touchGroundFrame.Name = "GroundButtons"
+touchGroundFrame.Size = UDim2.fromScale(1, 1)
+touchGroundFrame.BackgroundTransparency = 1
+touchGroundFrame.Parent = touchButtonsContainer
+
+local touchFlightFrame = Instance.new("Frame")
+touchFlightFrame.Name = "FlightButtons"
+touchFlightFrame.Size = UDim2.fromScale(1, 1)
+touchFlightFrame.BackgroundTransparency = 1
+touchFlightFrame.Visible = false
+touchFlightFrame.Parent = touchButtonsContainer
+
+local function makeTouchHoldButton(parent: Instance, name: string, label: string, xScale: number, yScale: number): TextButton
+	local b = Instance.new("TextButton")
+	b.Name = name
+	b.AnchorPoint = Vector2.new(0.5, 0.5)
+	b.Position = UDim2.new(xScale, 0, yScale, 0)
+	b.Size = UDim2.new(0, 84, 0, 56)
+	b.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
+	b.BackgroundTransparency = 0.18
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.TextScaled = true
+	b.Font = Enum.Font.GothamBold
+	b.Text = label
+	b.AutoButtonColor = true
+	b.Parent = parent
+	return b
+end
+
+local gForwardBtn = makeTouchHoldButton(touchGroundFrame, "Forward", "Forward", 0.2, 0.34)
+local gBackBtn = makeTouchHoldButton(touchGroundFrame, "Back", "Back", 0.2, 0.82)
+local gLeftBtn = makeTouchHoldButton(touchGroundFrame, "Left", "Left", 0.1, 0.58)
+local gRightBtn = makeTouchHoldButton(touchGroundFrame, "Right", "Right", 0.3, 0.58)
+
+local fRollLBtn = makeTouchHoldButton(touchFlightFrame, "RollLeft", "Roll L", 0.1, 0.58)
+local fRollRBtn = makeTouchHoldButton(touchFlightFrame, "RollRight", "Roll R", 0.3, 0.58)
+local fDownBtn = makeTouchHoldButton(touchFlightFrame, "Down", "Dive", 0.2, 0.34)
+local fUpBtn = makeTouchHoldButton(touchFlightFrame, "Up", "Pull Up", 0.2, 0.82)
+
+local function recomputeTouchAxes()
+	if touchLiftoffReady then
+		pitch = 0
+		if touchFlightButtons.up then
+			pitch += 1
+		end
+		if touchFlightButtons.down then
+			pitch -= 1
+		end
+		roll = 0
+		if touchFlightButtons.left then
+			roll -= 1
+		end
+		if touchFlightButtons.right then
+			roll += 1
+		end
+	else
+		pitch = 0
+		if touchGroundButtons.forward then
+			pitch -= 1
+		end
+		if touchGroundButtons.back then
+			pitch += 1
+		end
+		roll = 0
+		if touchGroundButtons.left then
+			roll -= 1
+		end
+		if touchGroundButtons.right then
+			roll += 1
+		end
+	end
+end
+
+local function bindHold(button: TextButton, onChanged: (boolean) -> ())
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			onChanged(true)
+			recomputeTouchAxes()
+		end
+	end)
+	button.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			onChanged(false)
+			recomputeTouchAxes()
+		end
+	end)
+end
+
+bindHold(gForwardBtn, function(v)
+	touchGroundButtons.forward = v
+end)
+bindHold(gBackBtn, function(v)
+	touchGroundButtons.back = v
+end)
+bindHold(gLeftBtn, function(v)
+	touchGroundButtons.left = v
+end)
+bindHold(gRightBtn, function(v)
+	touchGroundButtons.right = v
+end)
+
+bindHold(fUpBtn, function(v)
+	touchFlightButtons.up = v
+end)
+bindHold(fDownBtn, function(v)
+	touchFlightButtons.down = v
+end)
+bindHold(fRollLBtn, function(v)
+	touchFlightButtons.left = v
+end)
+bindHold(fRollRBtn, function(v)
+	touchFlightButtons.right = v
+end)
+
+local function updateTouchModeUi(piloting: boolean)
+	local visible = UserInputService.TouchEnabled and piloting
+	touchButtonsContainer.Visible = visible
+	local showFlight = visible and touchLiftoffReady
+	touchFlightFrame.Visible = showFlight
+	touchGroundFrame.Visible = visible and (not showFlight)
+end
 
 local function isPiloting(): boolean
 	local character = player.Character
@@ -767,8 +928,11 @@ local function updatePad(frame: Frame, knob: Frame, inputPos: Vector2): Vector2
 	return Vector2.new(delta.X / radius, delta.Y / radius)
 end
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed or input.UserInputType ~= Enum.UserInputType.Touch then
+UserInputService.InputBegan:Connect(function(input, _gameProcessed)
+	if not leftPad.Visible and not rightPad.Visible then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.Touch then
 		return
 	end
 
@@ -777,23 +941,30 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	local ls = leftPad.AbsoluteSize
 	if p.X >= lp.X and p.X <= lp.X + ls.X and p.Y >= lp.Y and p.Y <= lp.Y + ls.Y then
 		activeTouch.LeftPad = input
+		local v = updatePad(leftPad, leftKnob, input.Position)
+		pitch = v.Y
 	end
 
 	local rp = rightPad.AbsolutePosition
 	local rs = rightPad.AbsoluteSize
 	if p.X >= rp.X and p.X <= rp.X + rs.X and p.Y >= rp.Y and p.Y <= rp.Y + rs.Y then
 		activeTouch.RightPad = input
+		local v = updatePad(rightPad, rightKnob, input.Position)
+		roll = v.X
 	end
 end)
 
-UserInputService.InputChanged:Connect(function(input, gameProcessed)
-	if gameProcessed or input.UserInputType ~= Enum.UserInputType.Touch then
+UserInputService.InputChanged:Connect(function(input, _gameProcessed)
+	if not leftPad.Visible and not rightPad.Visible then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.Touch then
 		return
 	end
 
 	if activeTouch.LeftPad == input then
 		local v = updatePad(leftPad, leftKnob, input.Position)
-		pitch = -v.Y
+		pitch = v.Y
 	end
 
 	if activeTouch.RightPad == input then
@@ -803,6 +974,9 @@ UserInputService.InputChanged:Connect(function(input, gameProcessed)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
+	if not leftPad.Visible and not rightPad.Visible then
+		return
+	end
 	if input == activeTouch.LeftPad then
 		activeTouch.LeftPad = nil
 		leftKnob.Position = UDim2.fromScale(0.5, 0.5)
@@ -889,16 +1063,10 @@ ejectButton.Activated:Connect(function()
 	controlEvent:FireServer(0, 0, 0, "eject")
 end)
 
-gasButton.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-		touchThrottle = 1
-	end
-end)
-
-gasButton.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-		touchThrottle = 0
-	end
+gasButton.Activated:Connect(function()
+	touchGasLatched = not touchGasLatched
+	touchThrottle = if touchGasLatched then 1 else 0
+	setGasButtonVisual(touchGasLatched)
 end)
 
 statusEvent.OnClientEvent:Connect(function(
@@ -921,6 +1089,9 @@ statusEvent.OnClientEvent:Connect(function(
 	groundedState = groundedValue == true
 	maneuverReady = maneuverReadyValue == true
 	lockedTargetId = if typeof(lockedTargetIdValue) == "string" then lockedTargetIdValue else nil
+	touchLiftoffReady = liftoffReady == true
+	recomputeTouchAxes()
+	updateTouchModeUi(isPiloting())
 	local speedNum = math.floor((speedValue or 0) + 0.5)
 	local needNum = math.floor((liftoffSpeed or 0) + 0.5)
 	local fuelPct = 0
@@ -978,6 +1149,7 @@ RunService.RenderStepped:Connect(function(dt)
 
 	local piloting = isPiloting()
 	hud.Visible = piloting
+	updateTouchModeUi(piloting)
 
 	if piloting and not pilotCameraActive then
 		pilotCameraActive = true
@@ -998,6 +1170,9 @@ RunService.RenderStepped:Connect(function(dt)
 		birdseyeReleaseTimer = 0
 		preBirdCameraCFrame = nil
 		mouseFireHeld = false
+		touchGasLatched = false
+		touchThrottle = 0
+		setGasButtonVisual(false)
 	end
 
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
