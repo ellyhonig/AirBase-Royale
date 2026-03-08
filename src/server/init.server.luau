@@ -294,7 +294,8 @@ RunService.Heartbeat:Connect(function(dt)
 			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
 		end
 
-		local diveEngaged = pitchInput < -0.1 and math.abs(steerInput) < 0.15 and speed >= TAKEOFF_SPEED
+		local straightDive = pitchInput < -0.1 and math.abs(steerInput) < 0.15 and speed >= TAKEOFF_SPEED
+		local diveEngaged = straightDive
 		if diveEngaged then
 			gForceDiveCharge = math.min(1, gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
 		else
@@ -314,7 +315,9 @@ RunService.Heartbeat:Connect(function(dt)
 			if pitchInput >= 0 then
 				targetPitch = pitchInput * effectiveMaxPitchUp
 			else
-				targetPitch = pitchInput * effectiveMaxDivePitch
+				-- Only straight W gets deep divebomb; W+A/D keeps normal dive control.
+				local diveLimit = straightDive and effectiveMaxDivePitch or MAX_DIVE_PITCH
+				targetPitch = pitchInput * diveLimit
 			end
 			targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
 			pitchAngle += (targetPitch - pitchAngle) * math.min(1, dt * 3)

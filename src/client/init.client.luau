@@ -21,6 +21,7 @@ local prevMaxZoom = player.CameraMaxZoomDistance
 local sHoldTimer = 0
 local wHoldTimer = 0
 local birdseyeActive = false
+local preBirdCameraCFrame: CFrame? = nil
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -323,6 +324,7 @@ RunService.RenderStepped:Connect(function(dt)
 		sHoldTimer = 0
 		wHoldTimer = 0
 		birdseyeActive = false
+		preBirdCameraCFrame = nil
 	end
 
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
@@ -347,9 +349,20 @@ RunService.RenderStepped:Connect(function(dt)
 		local shouldBirdseye = sHoldTimer >= 1 or wHoldTimer >= 1
 		if shouldBirdseye and not birdseyeActive then
 			birdseyeActive = true
+			preBirdCameraCFrame = camera.CFrame
 			camera.CameraType = Enum.CameraType.Scriptable
 		elseif (not shouldBirdseye) and birdseyeActive then
 			birdseyeActive = false
+			if preBirdCameraCFrame then
+				camera.CameraType = Enum.CameraType.Scriptable
+				camera.CFrame = preBirdCameraCFrame
+				preBirdCameraCFrame = nil
+			end
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				camera.CameraSubject = humanoid
+			end
 			camera.CameraType = Enum.CameraType.Follow
 		end
 
@@ -359,6 +372,13 @@ RunService.RenderStepped:Connect(function(dt)
 				local eyePos = body.Position + Vector3.new(0, 62, 0)
 				camera.CFrame = CFrame.lookAt(eyePos, body.Position, body.CFrame.LookVector)
 			end
+		else
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				camera.CameraSubject = humanoid
+			end
+			camera.CameraType = Enum.CameraType.Follow
 		end
 	end
 
