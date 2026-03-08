@@ -145,6 +145,7 @@ type PlaneState = {
 	boostFxLeft: ParticleEmitter,
 	boostFxRight: ParticleEmitter,
 	lockedTargetId: string?,
+	liftoffAssist: number,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -217,6 +218,7 @@ local function resetGroundState(state: PlaneState)
 	state.refueling = false
 	state.airborneTime = 0
 	state.maneuverReady = false
+	state.liftoffAssist = 0
 
 	local look = state.body.CFrame.LookVector
 	state.yaw = math.atan2(look.X, -look.Z)
@@ -315,7 +317,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = Vector3.new(island.Position.X + 24, topY + 1, island.Position.Z - 20)
+	body.Position = Vector3.new(island.Position.X + 24, topY + body.Size.Y * 0.5, island.Position.Z - 20)
 	body:SetAttribute("TargetId", "P_" .. tostring(player.UserId))
 	body:SetAttribute("PlaneHealth", MAX_PLANE_HEALTH)
 	body:SetAttribute("Destroyed", false)
@@ -449,6 +451,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		boostFxLeft = boostFxLeft,
 		boostFxRight = boostFxRight,
 		lockedTargetId = nil,
+		liftoffAssist = 0,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -1289,8 +1292,9 @@ RunService.Heartbeat:Connect(function(dt)
 
 			if state.speed >= TAKEOFF_SPEED and canThrottle then
 				state.grounded = false
-				state.verticalSpeed = 4
-				state.pitchAngle = math.rad(6)
+				state.verticalSpeed = math.max(0, state.verticalSpeed)
+				state.pitchAngle = math.max(state.pitchAngle, math.rad(1.5))
+				state.liftoffAssist = 1
 				state.airborneTime = 0
 			end
 		else
@@ -1324,6 +1328,11 @@ RunService.Heartbeat:Connect(function(dt)
 
 			local speedRatio = math.clamp(state.speed / AIR_MAX_SPEED, 0, 1)
 			state.yaw += effectiveSteerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
+			if state.liftoffAssist > 0 then
+				-- Smooth initial climb impulse after liftoff instead of abrupt jump.
+				state.verticalSpeed += 7 * state.liftoffAssist * dt
+				state.liftoffAssist = math.max(0, state.liftoffAssist - dt * 2.4)
+			end
 
 			local liftEngaged = canThrottle and effectivePitchInput > 0.1 and state.speed >= TAKEOFF_SPEED
 			if liftEngaged then
