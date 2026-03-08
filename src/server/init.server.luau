@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Debris = game:GetService("Debris")
 
 local controlEvent = ReplicatedStorage:FindFirstChild("PlaneControlEvent")
 if not controlEvent then
@@ -16,21 +17,28 @@ if not statusEvent then
 	statusEvent.Parent = ReplicatedStorage
 end
 
+local combatEvent = ReplicatedStorage:FindFirstChild("PlaneCombatEvent")
+if not combatEvent then
+	combatEvent = Instance.new("RemoteEvent")
+	combatEvent.Name = "PlaneCombatEvent"
+	combatEvent.Parent = ReplicatedStorage
+end
+
 local ocean = workspace:FindFirstChild("Ocean")
 if not ocean then
 	ocean = Instance.new("Part")
 	ocean.Name = "Ocean"
-	ocean.Anchored = true
-	ocean.Size = Vector3.new(8000, 1, 8000)
-	ocean.Position = Vector3.new(0, 0, 0)
-	ocean.TopSurface = Enum.SurfaceType.Smooth
-	ocean.BottomSurface = Enum.SurfaceType.Smooth
-	ocean.Material = Enum.Material.Glass
-	ocean.Color = Color3.fromRGB(45, 120, 190)
-	ocean.Transparency = 0.3
-	ocean.CanCollide = true
 	ocean.Parent = workspace
 end
+ocean.Anchored = true
+ocean.Size = Vector3.new(8000, 1, 8000)
+ocean.Position = Vector3.new(0, 0, 0)
+ocean.TopSurface = Enum.SurfaceType.Smooth
+ocean.BottomSurface = Enum.SurfaceType.Smooth
+ocean.Material = Enum.Material.Glass
+ocean.Color = Color3.fromRGB(45, 120, 190)
+ocean.Transparency = 0.3
+ocean.CanCollide = false
 
 local INPUT_SMOOTHING = 8
 local TAKEOFF_SPEED = 25
@@ -65,6 +73,14 @@ local MAX_FUEL = 100
 local FUEL_BURN_PER_SECOND = 2 -- 100 / 50s hold
 local REFUEL_SECONDS_FULL = 10
 local REFUEL_PER_SECOND = MAX_FUEL / REFUEL_SECONDS_FULL
+local AUTOAIM_CONE_LENGTH = 220
+local AUTOAIM_CONE_COS = math.cos(math.rad(18))
+local GUN_FIRE_COOLDOWN = 0.09
+local GUN_DAMAGE = 10
+local GUN_RANGE = 600
+local BOMB_DROP_COOLDOWN = 0.6
+local BOMB_BLAST_RADIUS = 20
+local BOMB_DAMAGE = 45
 
 local ISLAND_SIZE = Vector3.new(130, 10, 130)
 local ISLAND_SPACING = 450
@@ -101,6 +117,8 @@ type PlaneState = {
 	airborneTime: number,
 	maneuverReady: boolean,
 	charConn: RBXScriptConnection?,
+	lastGunShot: number,
+	lastBombDrop: number,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -352,6 +370,8 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		airborneTime = 0,
 		maneuverReady = false,
 		charConn = nil,
+		lastGunShot = 0,
+		lastBombDrop = 0,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -415,6 +435,187 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	return state
 end
 
+local function createTracer(a: Vector3, b: Vector3, color: Color3)
+	local delta = b - a
+	local len = delta.Magnitude
+	if len <= 0.01 then
+		return
+	end
+	local part = Instance.new("Part")
+	part.Name = "GunTracer"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanTouch = false
+	part.CanQuery = false
+	part.Material = Enum.Material.Neon
+	part.Color = color
+	part.Transparency = 0.12
+	part.Size = Vector3.new(0.16, 0.16, len)
+	part.CFrame = CFrame.lookAt((a + b) * 0.5, b, Vector3.yAxis)
+	part.Parent = workspace
+	Debris:AddItem(part, 0.08)
+end
+
+local function createImpactFx(position: Vector3, color: Color3, scale: number, lifetime: number)
+	local p = Instance.new("Part")
+	p.Name = "CombatImpactFx"
+	p.Shape = Enum.PartType.Ball
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.Material = Enum.Material.Neon
+	p.Color = color
+	p.Size = Vector3.new(scale, scale, scale)
+	p.Transparency = 0.08
+	p.Position = position
+	p.Parent = workspace
+	Debris:AddItem(p, lifetime)
+end
+
+local function getAutoAimTarget(state: PlaneState, origin: Vector3, forward: Vector3): BasePart?
+	local bestRoot: BasePart? = nil
+	local bestDot = AUTOAIM_CONE_COS
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= state.player then
+			local ch = other.Character
+			local root = ch and ch:FindFirstChild("HumanoidRootPart")
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if root and root:IsA("BasePart") and hum and hum.Health > 0 then
+				local toTarget = root.Position - origin
+				local dist = toTarget.Magnitude
+				if dist > 0 and dist <= AUTOAIM_CONE_LENGTH then
+					local dir = toTarget / dist
+					local dot = forward:Dot(dir)
+					if dot >= AUTOAIM_CONE_COS and dot >= bestDot then
+						bestDot = dot
+						bestRoot = root
+					end
+				end
+			end
+		end
+	end
+	return bestRoot
+end
+
+local function damageHumanoidFromHit(hit: BasePart, damage: number)
+	local model = hit:FindFirstAncestorOfClass("Model")
+	if not model then
+		return
+	end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then
+		hum:TakeDamage(damage)
+	end
+end
+
+local function fireGun(state: PlaneState)
+	local now = os.clock()
+	if now - state.lastGunShot < GUN_FIRE_COOLDOWN then
+		return
+	end
+	state.lastGunShot = now
+
+	local body = state.body
+	local origin = body.Position + body.CFrame.LookVector * 8 + body.CFrame.UpVector * 1.2
+	local forward = body.CFrame.LookVector
+	local targetRoot = getAutoAimTarget(state, origin, forward)
+	local shootDir = if targetRoot then (targetRoot.Position - origin).Unit else forward
+
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { state.model }
+	if state.player.Character then
+		table.insert(exclude, state.player.Character)
+	end
+	rayParams.FilterDescendantsInstances = exclude
+
+	local cast = workspace:Raycast(origin, shootDir * GUN_RANGE, rayParams)
+	local endPos = origin + shootDir * GUN_RANGE
+	if cast then
+		endPos = cast.Position
+		damageHumanoidFromHit(cast.Instance, GUN_DAMAGE)
+		createImpactFx(cast.Position, Color3.fromRGB(255, 180, 70), 1.2, 0.1)
+	end
+
+	createTracer(origin, endPos, Color3.fromRGB(255, 245, 120))
+	createImpactFx(origin, Color3.fromRGB(255, 230, 90), 0.9, 0.06)
+end
+
+local function doBombExplosion(position: Vector3)
+	createImpactFx(position, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local parts = workspace:GetPartBoundsInRadius(position, BOMB_BLAST_RADIUS, params)
+	local damagedModels: { [Model]: boolean } = {}
+	for _, part in ipairs(parts) do
+		local model = part:FindFirstAncestorOfClass("Model")
+		if model and not damagedModels[model] then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				damagedModels[model] = true
+				hum:TakeDamage(BOMB_DAMAGE)
+			end
+		end
+	end
+end
+
+local function dropBomb(state: PlaneState)
+	local now = os.clock()
+	if now - state.lastBombDrop < BOMB_DROP_COOLDOWN then
+		return
+	end
+	state.lastBombDrop = now
+
+	local body = state.body
+	local bomb = Instance.new("Part")
+	bomb.Name = "Bomb"
+	bomb.Shape = Enum.PartType.Ball
+	bomb.Size = Vector3.new(1.4, 1.4, 1.4)
+	bomb.Material = Enum.Material.Metal
+	bomb.Color = Color3.fromRGB(40, 40, 40)
+	bomb.Position = body.Position + body.CFrame.LookVector * 3 - body.CFrame.UpVector * 2
+	bomb.Anchored = false
+	bomb.CanCollide = true
+	bomb.CanQuery = true
+	bomb.CanTouch = true
+	bomb.Parent = workspace
+	bomb.AssemblyLinearVelocity = body.AssemblyLinearVelocity + body.CFrame.LookVector * 8
+	bomb:SetAttribute("SpawnClock", now)
+	bomb:SetAttribute("OwnerUserId", state.player.UserId)
+
+	local exploded = false
+	local function explodeAt(pos: Vector3)
+		if exploded then
+			return
+		end
+		exploded = true
+		doBombExplosion(pos)
+		bomb:Destroy()
+	end
+
+	bomb.Touched:Connect(function(hit)
+		if exploded then
+			return
+		end
+		local armed = (os.clock() - (bomb:GetAttribute("SpawnClock") or now)) > 0.2
+		if not armed then
+			return
+		end
+		if hit:IsDescendantOf(state.model) then
+			return
+		end
+		explodeAt(bomb.Position)
+	end)
+
+	task.delay(7, function()
+		if bomb and bomb.Parent and not exploded then
+			explodeAt(bomb.Position)
+		end
+	end)
+	Debris:AddItem(bomb, 8)
+end
+
 local function addPlayer(player: Player)
 	local slot = nextSlot
 	nextSlot += 1
@@ -467,6 +668,22 @@ controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, actio
 	state.targetPitchInput = math.clamp(tonumber(pitch) or 0, -1, 1)
 	state.targetSteerInput = math.clamp(tonumber(roll) or 0, -1, 1)
 	state.throttleInput = math.clamp(tonumber(throttle) or 0, 0, 1)
+end)
+
+combatEvent.OnServerEvent:Connect(function(player, action)
+	local state = statesByPlayer[player]
+	if not state then
+		return
+	end
+	if not isPilotingOwnPlane(state) then
+		return
+	end
+
+	if action == "gun" then
+		fireGun(state)
+	elseif action == "bomb" then
+		dropBomb(state)
+	end
 end)
 
 RunService.Heartbeat:Connect(function(dt)

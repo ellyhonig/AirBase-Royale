@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local controlEvent = ReplicatedStorage:WaitForChild("PlaneControlEvent")
 local statusEvent = ReplicatedStorage:WaitForChild("PlaneStatusEvent")
+local combatEvent = ReplicatedStorage:WaitForChild("PlaneCombatEvent")
 local camera = workspace.CurrentCamera
 local ocean = workspace:FindFirstChild("Ocean")
 
@@ -43,6 +44,9 @@ local debugRays: { BasePart } = {}
 local debugRing: { BasePart } = {}
 local debugTargetMarker: BasePart? = nil
 local bombRing: { BasePart } = {}
+local lastCombatFire = 0
+local GUN_CLICK_COOLDOWN = 0.08
+local BOMB_CLICK_COOLDOWN = 0.25
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -491,6 +495,21 @@ end)
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.Space and isPiloting() then
 		keyThrottle = 1
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton1 and isPiloting() then
+		local mode = DEBUG_MODES[debugModeIndex]
+		local now = os.clock()
+		local cooldown = mode == "Bomb" and BOMB_CLICK_COOLDOWN or GUN_CLICK_COOLDOWN
+		if now - lastCombatFire >= cooldown then
+			lastCombatFire = now
+			if mode == "Bomb" then
+				combatEvent:FireServer("bomb")
+			else
+				combatEvent:FireServer("gun")
+			end
+		end
 		return
 	end
 
