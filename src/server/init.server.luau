@@ -89,6 +89,7 @@ local throttleInput = 0
 local speed = 0
 local yaw = 0
 local pitchAngle = 0
+local gForceLiftCharge = 0
 local verticalSpeed = 0
 local visualBank = 0
 local statusTick = 0
@@ -113,7 +114,11 @@ local AIR_MIN_SPEED = 10
 local AIR_MAX_SPEED = 95
 local AIR_TURN_RATE = math.rad(40)
 local PITCH_RESPONSE = math.rad(42)
-local MAX_PITCH = math.rad(25)
+local NORMAL_MAX_PITCH_UP = math.rad(25)
+local POWERED_MAX_PITCH_UP = math.rad(85)
+local MAX_DIVE_PITCH = math.rad(25)
+local GFORCE_BUILD_TIME = 3
+local GFORCE_DECAY_TIME = 3.2
 local CLIMB_ACCEL = 16
 local DIVE_ACCEL = 18
 local GLIDE_SINK = 3.2
@@ -155,6 +160,7 @@ local function resetGroundState()
 	throttleInput = 0
 	speed = 0
 	pitchAngle = 0
+	gForceLiftCharge = 0
 	verticalSpeed = 0
 	visualBank = 0
 	grounded = true
@@ -278,11 +284,27 @@ RunService.Heartbeat:Connect(function(dt)
 		local speedRatio = math.clamp(speed / AIR_MAX_SPEED, 0, 1)
 		yaw += steerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
 
+		local liftEngaged = canThrottle and pitchInput > 0.1 and speed >= TAKEOFF_SPEED
+		if liftEngaged then
+			gForceLiftCharge = math.min(1, gForceLiftCharge + (dt / GFORCE_BUILD_TIME))
+		else
+			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
+		end
+
+		local effectiveMaxPitchUp = NORMAL_MAX_PITCH_UP + (POWERED_MAX_PITCH_UP - NORMAL_MAX_PITCH_UP) * gForceLiftCharge
+
 		if speed < TAKEOFF_SPEED then
 			pitchAngle += (0 - pitchAngle) * math.min(1, dt * 3.5)
+			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
 			verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - speed / TAKEOFF_SPEED)) * dt
 		else
-			local targetPitch = math.clamp(pitchInput * MAX_PITCH, -MAX_PITCH, MAX_PITCH)
+			local targetPitch = 0
+			if pitchInput >= 0 then
+				targetPitch = pitchInput * effectiveMaxPitchUp
+			else
+				targetPitch = pitchInput * MAX_DIVE_PITCH
+			end
+			targetPitch = math.clamp(targetPitch, -MAX_DIVE_PITCH, effectiveMaxPitchUp)
 			pitchAngle += (targetPitch - pitchAngle) * math.min(1, dt * 3)
 			if pitchInput >= 0 then
 				verticalSpeed += pitchInput * CLIMB_ACCEL * speedRatio * dt
