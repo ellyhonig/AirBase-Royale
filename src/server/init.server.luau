@@ -87,6 +87,9 @@ local BOMB_REARM_SECONDS_FULL = 10
 local BOMB_REARM_PER_SECOND = MAX_BOMBS / BOMB_REARM_SECONDS_FULL
 local BULLET_REARM_SECONDS_FULL = 10
 local BULLET_REARM_PER_SECOND = MAX_BULLETS / BULLET_REARM_SECONDS_FULL
+local MAX_PLANE_HEALTH = 100
+local GUN_PLANE_DAMAGE = 8
+local BOMB_PLANE_DAMAGE = 40
 local GUN_SOUND_ID = "rbxassetid://2920959"
 local BOMB_DROP_SOUND_ID = "rbxassetid://9118823106"
 local BOMB_EXPLODE_SOUND_ID = "rbxassetid://138186576"
@@ -132,6 +135,9 @@ type PlaneState = {
 	lastBombDrop: number,
 	bullets: number,
 	bombs: number,
+	planeHealth: number,
+	planeSpawnPosition: Vector3,
+	destroyed: boolean,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -227,6 +233,12 @@ local function isPilotingOwnPlane(state: PlaneState): boolean
 end
 
 local function updatePromptAction(state: PlaneState)
+	if state.destroyed then
+		state.prompt.Enabled = false
+		state.prompt.ActionText = "Destroyed"
+		return
+	end
+	state.prompt.Enabled = true
 	if isPilotingOwnPlane(state) then
 		state.prompt.ActionText = "Exit Plane"
 	else
@@ -375,9 +387,15 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		lastBombDrop = 0,
 		bullets = MAX_BULLETS,
 		bombs = MAX_BOMBS,
+		planeHealth = MAX_PLANE_HEALTH,
+		planeSpawnPosition = body.Position,
+		destroyed = false,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
+		if state.destroyed then
+			return
+		end
 		if triggerPlayer ~= player then
 			return
 		end
@@ -424,7 +442,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 			state.bullets,
 			MAX_BULLETS,
 			state.bombs,
-			MAX_BOMBS
+			MAX_BOMBS,
+			state.planeHealth,
+			MAX_PLANE_HEALTH
 		)
 		resetGroundState(state)
 		updatePromptAction(state)
@@ -707,7 +727,64 @@ local function damageHumanoidFromHit(hit: BasePart, damage: number)
 	end
 end
 
+local function getStateByPlaneModel(model: Model?): PlaneState?
+	if not model then
+		return nil
+	end
+	for _, st in pairs(statesByPlayer) do
+		if st.model == model then
+			return st
+		end
+	end
+	return nil
+end
+
+local function destroyPlane(state: PlaneState)
+	if state.destroyed then
+		return
+	end
+	state.destroyed = true
+	if state.seat.Occupant then
+		state.seat.Occupant.Sit = false
+	end
+	state.seat.Disabled = true
+	state.planeHealth = 0
+	state.targetPitchInput = 0
+	state.targetSteerInput = 0
+	state.throttleInput = 0
+	state.bullets = 0
+	state.bombs = 0
+	state.body.Color = Color3.fromRGB(40, 40, 40)
+	resetGroundState(state)
+	updatePromptAction(state)
+end
+
+local function damagePlaneFromPart(hit: BasePart, damage: number)
+	local model = hit:FindFirstAncestorOfClass("Model")
+	local target = getStateByPlaneModel(model)
+	if not target then
+		return
+	end
+	target.planeHealth = math.max(0, target.planeHealth - damage)
+	if target.planeHealth <= 0 then
+		local boomPos = target.body.Position + Vector3.new(0, 1.5, 0)
+		local explosion = Instance.new("Explosion")
+		explosion.Position = boomPos
+		explosion.BlastRadius = 10
+		explosion.BlastPressure = 0
+		explosion.DestroyJointRadiusPercent = 0
+		explosion.ExplosionType = Enum.ExplosionType.NoCraters
+		explosion.Parent = workspace
+		createImpactFx(boomPos, Color3.fromRGB(255, 90, 70), 4.5, 0.25)
+		playSoundAt(boomPos, BOMB_EXPLODE_SOUND_ID, 0.9, 1, 320)
+		destroyPlane(target)
+	end
+end
+
 local function fireGun(state: PlaneState)
+	if state.destroyed then
+		return
+	end
 	if state.bullets < 1 then
 		return
 	end
@@ -737,6 +814,7 @@ local function fireGun(state: PlaneState)
 	if cast then
 		endPos = cast.Position
 		damageHumanoidFromHit(cast.Instance, GUN_DAMAGE)
+		damagePlaneFromPart(cast.Instance, GUN_PLANE_DAMAGE)
 		createImpactFx(cast.Position, Color3.fromRGB(255, 180, 70), 1.2, 0.1)
 	end
 
@@ -759,6 +837,7 @@ local function doBombExplosion(position: Vector3)
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local parts = workspace:GetPartBoundsInRadius(position, BOMB_BLAST_RADIUS, params)
 	local damagedModels: { [Model]: boolean } = {}
+	local damagedPlaneStates: { [Player]: boolean } = {}
 	for _, part in ipairs(parts) do
 		local model = part:FindFirstAncestorOfClass("Model")
 		if model and not damagedModels[model] then
@@ -768,10 +847,21 @@ local function doBombExplosion(position: Vector3)
 				hum:TakeDamage(BOMB_DAMAGE)
 			end
 		end
+		local planeState = getStateByPlaneModel(model)
+		if planeState and not damagedPlaneStates[planeState.player] then
+			damagedPlaneStates[planeState.player] = true
+			planeState.planeHealth = math.max(0, planeState.planeHealth - BOMB_PLANE_DAMAGE)
+			if planeState.planeHealth <= 0 then
+				destroyPlane(planeState)
+			end
+		end
 	end
 end
 
 local function dropBomb(state: PlaneState)
+	if state.destroyed then
+		return
+	end
 	if state.bombs < 1 then
 		return
 	end
@@ -869,6 +959,9 @@ controlEvent.OnServerEvent:Connect(function(player, pitch, roll, throttle, actio
 	if not state then
 		return
 	end
+	if state.destroyed then
+		return
+	end
 
 	if not isPilotingOwnPlane(state) then
 		return
@@ -891,6 +984,9 @@ end)
 combatEvent.OnServerEvent:Connect(function(player, action)
 	local state = statesByPlayer[player]
 	if not state then
+		return
+	end
+	if state.destroyed then
 		return
 	end
 	if not isPilotingOwnPlane(state) then
@@ -1097,7 +1193,9 @@ RunService.Heartbeat:Connect(function(dt)
 				state.bullets,
 				MAX_BULLETS,
 				state.bombs,
-				MAX_BOMBS
+				MAX_BOMBS,
+				state.planeHealth,
+				MAX_PLANE_HEALTH
 			)
 		end
 	end

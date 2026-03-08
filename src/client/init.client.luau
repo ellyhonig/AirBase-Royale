@@ -37,6 +37,7 @@ local BOMB_RING_SEGMENTS = 20
 local BOMB_RING_RADIUS = 10
 local BOMB_MAX_SIM_TIME = 14
 local BOMB_SIM_DT = 0.08
+local BIRDSEYE_TRIGGER_HOLD = 0.5
 local DEBUG_MODES = { "Cone", "Bomb" }
 local debugModeIndex = 1
 local debugFolder: Folder? = nil
@@ -110,7 +111,7 @@ local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
 hud.AnchorPoint = Vector2.new(0.5, 0)
 hud.Position = UDim2.new(0.5, 0, 0.03, 0)
-hud.Size = UDim2.new(0, 360, 0, 132)
+hud.Size = UDim2.new(0, 360, 0, 154)
 hud.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
 hud.BackgroundTransparency = 0.25
 hud.BorderSizePixel = 0
@@ -199,6 +200,30 @@ bombBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 bombBarLabel.TextSize = 14
 bombBarLabel.Text = "Bombs 5/5"
 bombBarLabel.Parent = bombBarBack
+
+local planeBarBack = Instance.new("Frame")
+planeBarBack.Name = "PlaneBarBack"
+planeBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+planeBarBack.BorderSizePixel = 0
+planeBarBack.Position = UDim2.new(0, 12, 0, 112)
+planeBarBack.Size = UDim2.new(1, -24, 0, 18)
+planeBarBack.Parent = hud
+
+local planeBarFill = Instance.new("Frame")
+planeBarFill.Name = "PlaneBarFill"
+planeBarFill.BackgroundColor3 = Color3.fromRGB(120, 235, 150)
+planeBarFill.BorderSizePixel = 0
+planeBarFill.Size = UDim2.new(1, 0, 1, 0)
+planeBarFill.Parent = planeBarBack
+
+local planeBarLabel = Instance.new("TextLabel")
+planeBarLabel.Name = "PlaneBarLabel"
+planeBarLabel.BackgroundTransparency = 1
+planeBarLabel.Size = UDim2.new(1, 0, 1, 0)
+planeBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+planeBarLabel.TextSize = 14
+planeBarLabel.Text = "Plane 100%"
+planeBarLabel.Parent = planeBarBack
 
 local debugModeText = Instance.new("TextLabel")
 debugModeText.Name = "DebugModeText"
@@ -659,7 +684,9 @@ statusEvent.OnClientEvent:Connect(function(
 	bulletsValue,
 	maxBulletsValue,
 	bombsValue,
-	maxBombsValue
+	maxBombsValue,
+	planeHealthValue,
+	maxPlaneHealthValue
 )
 	groundedState = groundedValue == true
 	maneuverReady = maneuverReadyValue == true
@@ -691,6 +718,19 @@ statusEvent.OnClientEvent:Connect(function(
 	local bombRatio = math.clamp((bombsValue or 0) / maxBombs, 0, 1)
 	bombBarFill.Size = UDim2.new(bombRatio, 0, 1, 0)
 	bombBarLabel.Text = string.format("Bombs %d/%d", bombs, maxBombs)
+
+	local planeHealth = math.max(0, math.floor((planeHealthValue or 0) + 0.5))
+	local maxPlaneHealth = math.max(1, math.floor((maxPlaneHealthValue or 1) + 0.5))
+	local planeRatio = math.clamp((planeHealthValue or 0) / maxPlaneHealth, 0, 1)
+	planeBarFill.Size = UDim2.new(planeRatio, 0, 1, 0)
+	if planeHealth > math.floor(maxPlaneHealth * 0.55) then
+		planeBarFill.BackgroundColor3 = Color3.fromRGB(120, 235, 150)
+	elseif planeHealth > math.floor(maxPlaneHealth * 0.25) then
+		planeBarFill.BackgroundColor3 = Color3.fromRGB(235, 190, 80)
+	else
+		planeBarFill.BackgroundColor3 = Color3.fromRGB(230, 80, 80)
+	end
+	planeBarLabel.Text = string.format("Plane %d%%", math.floor((planeHealth / maxPlaneHealth) * 100 + 0.5))
 
 	local refuelText = refueling and "  REFUELING..." or ""
 	if liftoffReady then
@@ -755,7 +795,7 @@ RunService.RenderStepped:Connect(function(dt)
 			wHoldTimer = 0
 		end
 
-		local shouldBirdseye = (not groundedState) and maneuverReady and wHoldTimer >= 1
+		local shouldBirdseye = (not groundedState) and maneuverReady and wHoldTimer >= BIRDSEYE_TRIGGER_HOLD
 		if shouldBirdseye and not birdseyeActive then
 			birdseyeActive = true
 			preBirdCameraCFrame = camera.CFrame
