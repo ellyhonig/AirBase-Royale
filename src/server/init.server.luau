@@ -81,6 +81,12 @@ local GUN_RANGE = 600
 local BOMB_DROP_COOLDOWN = 0.6
 local BOMB_BLAST_RADIUS = 20
 local BOMB_DAMAGE = 45
+local MAX_BULLETS = 50
+local MAX_BOMBS = 5
+local BOMB_REARM_SECONDS_FULL = 10
+local BOMB_REARM_PER_SECOND = MAX_BOMBS / BOMB_REARM_SECONDS_FULL
+local BULLET_REARM_SECONDS_FULL = 10
+local BULLET_REARM_PER_SECOND = MAX_BULLETS / BULLET_REARM_SECONDS_FULL
 local GUN_SOUND_ID = "rbxassetid://2920959"
 local BOMB_DROP_SOUND_ID = "rbxassetid://9118823106"
 local BOMB_EXPLODE_SOUND_ID = "rbxassetid://138186576"
@@ -122,6 +128,8 @@ type PlaneState = {
 	charConn: RBXScriptConnection?,
 	lastGunShot: number,
 	lastBombDrop: number,
+	bullets: number,
+	bombs: number,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -146,8 +154,10 @@ local function getGroundY(state: PlaneState, worldPos: Vector3): number
 end
 
 local function isInRefuelZone(state: PlaneState, worldPos: Vector3): boolean
-	local localPos = state.refuelZone.CFrame:PointToObjectSpace(worldPos)
-	return math.abs(localPos.X) <= (state.refuelZone.Size.X * 0.5) and math.abs(localPos.Z) <= (state.refuelZone.Size.Z * 0.5)
+	-- Entire island is a refuel zone. Use horizontal radius check around island center.
+	local delta = worldPos - state.island.Position
+	local radius = math.min(state.island.Size.Y, state.island.Size.Z) * 0.5
+	return (delta.X * delta.X + delta.Z * delta.Z) <= (radius * radius)
 end
 
 local function resetGroundState(state: PlaneState)
@@ -207,58 +217,17 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	local island = Instance.new("Part")
 	island.Name = "Island"
 	island.Anchored = true
-	island.Size = ISLAND_SIZE
-	island.Position = islandCenter
+	island.Shape = Enum.PartType.Cylinder
+	island.Size = Vector3.new(ISLAND_SIZE.Y, 120, 120)
+	island.Position = islandCenter + Vector3.new(0, 1.5, 0)
+	island.CFrame = CFrame.new(island.Position) * CFrame.Angles(0, 0, math.rad(90))
 	island.TopSurface = Enum.SurfaceType.Smooth
 	island.BottomSurface = Enum.SurfaceType.Smooth
-	island.Material = Enum.Material.Slate
-	island.Color = Color3.fromRGB(92, 132, 88)
+	island.Material = Enum.Material.Grass
+	island.Color = Color3.fromRGB(96, 140, 84)
 	island.Parent = islandModel
 
-	local function addShoreRamp(name: string, size: Vector3, position: Vector3, rotation: Vector3)
-		local ramp = Instance.new("Part")
-		ramp.Name = name
-		ramp.Anchored = true
-		ramp.Size = size
-		ramp.TopSurface = Enum.SurfaceType.Smooth
-		ramp.BottomSurface = Enum.SurfaceType.Smooth
-		ramp.Material = Enum.Material.Sand
-		ramp.Color = Color3.fromRGB(189, 176, 130)
-		ramp.CFrame = CFrame.new(position) * CFrame.Angles(math.rad(rotation.X), math.rad(rotation.Y), math.rad(rotation.Z))
-		ramp.Parent = islandModel
-	end
-
-	local topY = islandCenter.Y + ISLAND_SIZE.Y * 0.5
-	local shoreDepth = 46
-	local shoreHeight = 6
-	local shoreAngle = 11.5
-	local shoreCenterY = topY - math.sin(math.rad(shoreAngle)) * (shoreDepth * 0.5)
-	local shoreInset = (shoreDepth * 0.5) - 2
-
-	addShoreRamp(
-		"NorthShore",
-		Vector3.new(ISLAND_SIZE.X + 12, shoreHeight, shoreDepth),
-		islandCenter + Vector3.new(0, shoreCenterY - islandCenter.Y, -(ISLAND_SIZE.Z * 0.5) - shoreInset),
-		Vector3.new(shoreAngle, 0, 0)
-	)
-	addShoreRamp(
-		"SouthShore",
-		Vector3.new(ISLAND_SIZE.X + 12, shoreHeight, shoreDepth),
-		islandCenter + Vector3.new(0, shoreCenterY - islandCenter.Y, (ISLAND_SIZE.Z * 0.5) + shoreInset),
-		Vector3.new(-shoreAngle, 0, 0)
-	)
-	addShoreRamp(
-		"WestShore",
-		Vector3.new(shoreDepth, shoreHeight, ISLAND_SIZE.Z + 12),
-		islandCenter + Vector3.new(-(ISLAND_SIZE.X * 0.5) - shoreInset, shoreCenterY - islandCenter.Y, 0),
-		Vector3.new(0, 0, shoreAngle)
-	)
-	addShoreRamp(
-		"EastShore",
-		Vector3.new(shoreDepth, shoreHeight, ISLAND_SIZE.Z + 12),
-		islandCenter + Vector3.new((ISLAND_SIZE.X * 0.5) + shoreInset, shoreCenterY - islandCenter.Y, 0),
-		Vector3.new(0, 0, -shoreAngle)
-	)
+	local topY = island.Position.Y + island.Size.X * 0.5
 
 	local spawnPoint = Instance.new("SpawnLocation")
 	spawnPoint.Name = "SpawnPoint"
@@ -269,20 +238,22 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	spawnPoint.Transparency = 0.25
 	spawnPoint.Material = Enum.Material.Neon
 	spawnPoint.Color = Color3.fromRGB(255, 235, 120)
-	spawnPoint.Position = islandCenter + Vector3.new(0, ISLAND_SIZE.Y * 0.5 + 1.5, 0)
+	spawnPoint.Position = Vector3.new(island.Position.X, topY + 1.5, island.Position.Z - 26)
 	spawnPoint.Parent = islandModel
 
 	local refuelZone = Instance.new("Part")
 	refuelZone.Name = "RefuelZone"
-	refuelZone.Size = Vector3.new(26, 0.2, 26)
-	refuelZone.Position = islandCenter + Vector3.new(52, ISLAND_SIZE.Y * 0.5 + 0.1, 8)
+	refuelZone.Shape = Enum.PartType.Cylinder
+	refuelZone.Size = Vector3.new(0.2, island.Size.Y, island.Size.Z)
+	refuelZone.Position = Vector3.new(island.Position.X, topY + 0.12, island.Position.Z)
+	refuelZone.CFrame = CFrame.new(refuelZone.Position) * CFrame.Angles(0, 0, math.rad(90))
 	refuelZone.Anchored = true
 	refuelZone.CanCollide = false
 	refuelZone.CanTouch = false
 	refuelZone.CanQuery = false
 	refuelZone.Material = Enum.Material.Neon
 	refuelZone.Color = Color3.fromRGB(70, 255, 90)
-	refuelZone.Transparency = 0.55
+	refuelZone.Transparency = 0.72
 	refuelZone.Parent = islandModel
 
 	local planeModel = Instance.new("Model")
@@ -297,7 +268,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.CanCollide = true
 	body.Anchored = true
-	body.Position = islandCenter + Vector3.new(34, ISLAND_SIZE.Y * 0.5 + 1, -6)
+	body.Position = Vector3.new(island.Position.X + 10, topY + 1, island.Position.Z - 8)
 	body.Parent = planeModel
 
 	local wing = Instance.new("Part")
@@ -375,6 +346,8 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		charConn = nil,
 		lastGunShot = 0,
 		lastBombDrop = 0,
+		bullets = MAX_BULLETS,
+		bombs = MAX_BOMBS,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -411,7 +384,21 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 			updatePromptAction(state)
 			return
 		end
-		statusEvent:FireClient(player, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, true, false, false)
+		statusEvent:FireClient(
+			player,
+			0,
+			TAKEOFF_SPEED,
+			false,
+			0,
+			MAX_FUEL,
+			true,
+			false,
+			false,
+			state.bullets,
+			MAX_BULLETS,
+			state.bombs,
+			MAX_BOMBS
+		)
 		resetGroundState(state)
 		updatePromptAction(state)
 	end)
@@ -539,11 +526,15 @@ local function damageHumanoidFromHit(hit: BasePart, damage: number)
 end
 
 local function fireGun(state: PlaneState)
+	if state.bullets < 1 then
+		return
+	end
 	local now = os.clock()
 	if now - state.lastGunShot < GUN_FIRE_COOLDOWN then
 		return
 	end
 	state.lastGunShot = now
+	state.bullets = math.max(0, state.bullets - 1)
 
 	local body = state.body
 	local origin = body.Position + body.CFrame.LookVector * 8 + body.CFrame.UpVector * 1.2
@@ -599,11 +590,15 @@ local function doBombExplosion(position: Vector3)
 end
 
 local function dropBomb(state: PlaneState)
+	if state.bombs < 1 then
+		return
+	end
 	local now = os.clock()
 	if now - state.lastBombDrop < BOMB_DROP_COOLDOWN then
 		return
 	end
 	state.lastBombDrop = now
+	state.bombs = math.max(0, state.bombs - 1)
 
 	local body = state.body
 	local bomb = Instance.new("Part")
@@ -788,6 +783,16 @@ RunService.Heartbeat:Connect(function(dt)
 				state.refueling = true
 				state.fuel = math.min(MAX_FUEL, state.fuel + REFUEL_PER_SECOND * dt)
 			end
+			local canRearmBombs = state.speed < 4 and isInRefuelZone(state, position) and state.bombs < MAX_BOMBS
+			if canRearmBombs then
+				state.refueling = true
+				state.bombs = math.min(MAX_BOMBS, state.bombs + BOMB_REARM_PER_SECOND * dt)
+			end
+			local canRearmBullets = state.speed < 4 and isInRefuelZone(state, position) and state.bullets < MAX_BULLETS
+			if canRearmBullets then
+				state.refueling = true
+				state.bullets = math.min(MAX_BULLETS, state.bullets + BULLET_REARM_PER_SECOND * dt)
+			end
 
 			if state.speed >= TAKEOFF_SPEED and canThrottle then
 				state.grounded = false
@@ -904,7 +909,11 @@ RunService.Heartbeat:Connect(function(dt)
 				MAX_FUEL,
 				state.grounded,
 				state.refueling,
-				state.maneuverReady
+				state.maneuverReady,
+				state.bullets,
+				MAX_BULLETS,
+				state.bombs,
+				MAX_BOMBS
 			)
 		end
 	end

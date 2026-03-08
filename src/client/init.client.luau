@@ -110,7 +110,7 @@ local hud = Instance.new("Frame")
 hud.Name = "FlightHud"
 hud.AnchorPoint = Vector2.new(0.5, 0)
 hud.Position = UDim2.new(0.5, 0, 0.03, 0)
-hud.Size = UDim2.new(0, 360, 0, 52)
+hud.Size = UDim2.new(0, 360, 0, 132)
 hud.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
 hud.BackgroundTransparency = 0.25
 hud.BorderSizePixel = 0
@@ -126,6 +126,79 @@ statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
 statusText.TextSize = 18
 statusText.Text = "Grounded"
 statusText.Parent = hud
+
+local fuelBarBack = Instance.new("Frame")
+fuelBarBack.Name = "FuelBarBack"
+fuelBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+fuelBarBack.BorderSizePixel = 0
+fuelBarBack.Position = UDim2.new(0, 12, 0, 46)
+fuelBarBack.Size = UDim2.new(1, -24, 0, 18)
+fuelBarBack.Parent = hud
+
+local fuelBarFill = Instance.new("Frame")
+fuelBarFill.Name = "FuelBarFill"
+fuelBarFill.BackgroundColor3 = Color3.fromRGB(90, 220, 120)
+fuelBarFill.BorderSizePixel = 0
+fuelBarFill.Size = UDim2.new(1, 0, 1, 0)
+fuelBarFill.Parent = fuelBarBack
+
+local fuelBarLabel = Instance.new("TextLabel")
+fuelBarLabel.Name = "FuelBarLabel"
+fuelBarLabel.BackgroundTransparency = 1
+fuelBarLabel.Position = UDim2.new(0, 0, 0, 0)
+fuelBarLabel.Size = UDim2.new(1, 0, 1, 0)
+fuelBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+fuelBarLabel.TextSize = 14
+fuelBarLabel.Text = "Fuel 100%"
+fuelBarLabel.Parent = fuelBarBack
+
+local bulletBarBack = Instance.new("Frame")
+bulletBarBack.Name = "BulletBarBack"
+bulletBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+bulletBarBack.BorderSizePixel = 0
+bulletBarBack.Position = UDim2.new(0, 12, 0, 68)
+bulletBarBack.Size = UDim2.new(1, -24, 0, 18)
+bulletBarBack.Parent = hud
+
+local bulletBarFill = Instance.new("Frame")
+bulletBarFill.Name = "BulletBarFill"
+bulletBarFill.BackgroundColor3 = Color3.fromRGB(120, 190, 255)
+bulletBarFill.BorderSizePixel = 0
+bulletBarFill.Size = UDim2.new(1, 0, 1, 0)
+bulletBarFill.Parent = bulletBarBack
+
+local bulletBarLabel = Instance.new("TextLabel")
+bulletBarLabel.Name = "BulletBarLabel"
+bulletBarLabel.BackgroundTransparency = 1
+bulletBarLabel.Size = UDim2.new(1, 0, 1, 0)
+bulletBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+bulletBarLabel.TextSize = 14
+bulletBarLabel.Text = "Bullets 50/50"
+bulletBarLabel.Parent = bulletBarBack
+
+local bombBarBack = Instance.new("Frame")
+bombBarBack.Name = "BombBarBack"
+bombBarBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+bombBarBack.BorderSizePixel = 0
+bombBarBack.Position = UDim2.new(0, 12, 0, 90)
+bombBarBack.Size = UDim2.new(1, -24, 0, 18)
+bombBarBack.Parent = hud
+
+local bombBarFill = Instance.new("Frame")
+bombBarFill.Name = "BombBarFill"
+bombBarFill.BackgroundColor3 = Color3.fromRGB(255, 150, 90)
+bombBarFill.BorderSizePixel = 0
+bombBarFill.Size = UDim2.new(1, 0, 1, 0)
+bombBarFill.Parent = bombBarBack
+
+local bombBarLabel = Instance.new("TextLabel")
+bombBarLabel.Name = "BombBarLabel"
+bombBarLabel.BackgroundTransparency = 1
+bombBarLabel.Size = UDim2.new(1, 0, 1, 0)
+bombBarLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+bombBarLabel.TextSize = 14
+bombBarLabel.Text = "Bombs 5/5"
+bombBarLabel.Parent = bombBarBack
 
 local debugModeText = Instance.new("TextLabel")
 debugModeText.Name = "DebugModeText"
@@ -574,7 +647,20 @@ gasButton.InputEnded:Connect(function(input)
 	end
 end)
 
-statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel, groundedValue, refueling, maneuverReadyValue)
+statusEvent.OnClientEvent:Connect(function(
+	speedValue,
+	liftoffSpeed,
+	liftoffReady,
+	fuelValue,
+	maxFuel,
+	groundedValue,
+	refueling,
+	maneuverReadyValue,
+	bulletsValue,
+	maxBulletsValue,
+	bombsValue,
+	maxBombsValue
+)
 	groundedState = groundedValue == true
 	maneuverReady = maneuverReadyValue == true
 	local speedNum = math.floor((speedValue or 0) + 0.5)
@@ -583,6 +669,28 @@ statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffRead
 	if maxFuel and maxFuel > 0 then
 		fuelPct = math.floor(math.clamp((fuelValue or 0) / maxFuel, 0, 1) * 100 + 0.5)
 	end
+	local fuelRatio = math.clamp(fuelPct / 100, 0, 1)
+	fuelBarFill.Size = UDim2.new(fuelRatio, 0, 1, 0)
+	if fuelPct > 55 then
+		fuelBarFill.BackgroundColor3 = Color3.fromRGB(90, 220, 120)
+	elseif fuelPct > 25 then
+		fuelBarFill.BackgroundColor3 = Color3.fromRGB(235, 185, 70)
+	else
+		fuelBarFill.BackgroundColor3 = Color3.fromRGB(230, 80, 80)
+	end
+	fuelBarLabel.Text = string.format("Fuel %d%%", fuelPct)
+
+	local bullets = math.max(0, math.floor((bulletsValue or 0) + 0.5))
+	local maxBullets = math.max(1, math.floor((maxBulletsValue or 1) + 0.5))
+	local bulletRatio = math.clamp(bullets / maxBullets, 0, 1)
+	bulletBarFill.Size = UDim2.new(bulletRatio, 0, 1, 0)
+	bulletBarLabel.Text = string.format("Bullets %d/%d", bullets, maxBullets)
+
+	local bombs = math.max(0, math.floor((bombsValue or 0) + 0.5))
+	local maxBombs = math.max(1, math.floor((maxBombsValue or 1) + 0.5))
+	local bombRatio = math.clamp((bombsValue or 0) / maxBombs, 0, 1)
+	bombBarFill.Size = UDim2.new(bombRatio, 0, 1, 0)
+	bombBarLabel.Text = string.format("Bombs %d/%d", bombs, maxBombs)
 
 	local refuelText = refueling and "  REFUELING..." or ""
 	if liftoffReady then
