@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local controlEvent = ReplicatedStorage:WaitForChild("PlaneControlEvent")
 local statusEvent = ReplicatedStorage:WaitForChild("PlaneStatusEvent")
+local camera = workspace.CurrentCamera
 
 local pitch = 0
 local roll = 0
@@ -14,6 +15,9 @@ local keyPitch = 0
 local keyRoll = 0
 local keyThrottle = 0
 local touchThrottle = 0
+local pilotCameraActive = false
+local prevMinZoom = player.CameraMinZoomDistance
+local prevMaxZoom = player.CameraMaxZoomDistance
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -266,7 +270,22 @@ statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffRead
 end)
 
 RunService.RenderStepped:Connect(function()
-	hud.Visible = isPiloting()
+	local piloting = isPiloting()
+	hud.Visible = piloting
+
+	if piloting and not pilotCameraActive then
+		pilotCameraActive = true
+		prevMinZoom = player.CameraMinZoomDistance
+		prevMaxZoom = player.CameraMaxZoomDistance
+		player.CameraMinZoomDistance = 28
+		player.CameraMaxZoomDistance = 28
+		camera.CameraType = Enum.CameraType.Follow
+	elseif (not piloting) and pilotCameraActive then
+		pilotCameraActive = false
+		player.CameraMinZoomDistance = prevMinZoom
+		player.CameraMaxZoomDistance = prevMaxZoom
+		camera.CameraType = Enum.CameraType.Custom
+	end
 
 	local sendPitch = UserInputService.TouchEnabled and pitch or keyPitch
 	local sendRoll = UserInputService.TouchEnabled and roll or keyRoll
