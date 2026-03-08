@@ -31,7 +31,7 @@ if not ocean then
 	ocean.Parent = workspace
 end
 ocean.Anchored = true
-ocean.Size = Vector3.new(8000, 1, 8000)
+ocean.Size = Vector3.new(120000, 1, 120000)
 ocean.Position = Vector3.new(0, 0, 0)
 ocean.TopSurface = Enum.SurfaceType.Smooth
 ocean.BottomSurface = Enum.SurfaceType.Smooth
@@ -69,7 +69,7 @@ local DIVE_ACCEL = 18
 local GLIDE_SINK = 3.2
 local STALL_SINK = 5.5
 local LANDING_FRICTION = 10
-local MAX_FUEL = 100
+local MAX_FUEL = 50
 local FUEL_BURN_PER_SECOND = 2 -- 100 / 50s hold
 local REFUEL_SECONDS_FULL = 10
 local REFUEL_PER_SECOND = MAX_FUEL / REFUEL_SECONDS_FULL
