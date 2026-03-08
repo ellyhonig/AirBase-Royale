@@ -23,6 +23,7 @@ local wHoldTimer = 0
 local birdseyeActive = false
 local preBirdCameraCFrame: CFrame? = nil
 local groundedState = true
+local maneuverReady = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -288,8 +289,9 @@ gasButton.InputEnded:Connect(function(input)
 	end
 end)
 
-statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel, groundedValue, refueling)
+statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffReady, fuelValue, maxFuel, groundedValue, refueling, maneuverReadyValue)
 	groundedState = groundedValue == true
+	maneuverReady = maneuverReadyValue == true
 	local speedNum = math.floor((speedValue or 0) + 0.5)
 	local needNum = math.floor((liftoffSpeed or 0) + 0.5)
 	local fuelPct = 0
@@ -349,7 +351,7 @@ RunService.RenderStepped:Connect(function(dt)
 			wHoldTimer = 0
 		end
 
-		local shouldBirdseye = (not groundedState) and wHoldTimer >= 1
+		local shouldBirdseye = (not groundedState) and maneuverReady and wHoldTimer >= 1
 		if shouldBirdseye and not birdseyeActive then
 			birdseyeActive = true
 			preBirdCameraCFrame = camera.CFrame
