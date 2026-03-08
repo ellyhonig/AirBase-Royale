@@ -1,0 +1,9 @@
+# Project place file
+/airbaseRoyale.rbxlx
+
+# Roblox Studio lock files
+/*.rbxlx.lock
+/*.rbxl.lock
+
+# Local build output
+/build-test.rbxl
