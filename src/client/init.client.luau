@@ -38,6 +38,9 @@ local BOMB_RING_RADIUS = 10
 local BOMB_MAX_SIM_TIME = 14
 local BOMB_SIM_DT = 0.08
 local BIRDSEYE_TRIGGER_HOLD = 0.5
+local BIRDSEYE_RELEASE_MAX_DELAY = 0.35
+local BIRDSEYE_RELEASE_TILT_Y = -0.06
+local BIRDSEYE_RELEASE_CLEAR_Y = -0.02
 local DEBUG_MODES = { "Cone", "Bomb" }
 local debugModeIndex = 1
 local debugFolder: Folder? = nil
@@ -49,6 +52,8 @@ local lastCombatFire = 0
 local GUN_CLICK_COOLDOWN = 0.08
 local BOMB_CLICK_COOLDOWN = 0.25
 local mouseFireHeld = false
+local birdseyeReleasePending = false
+local birdseyeReleaseTimer = 0
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -763,6 +768,8 @@ RunService.RenderStepped:Connect(function(dt)
 		sHoldTimer = 0
 		wHoldTimer = 0
 		birdseyeActive = false
+		birdseyeReleasePending = false
+		birdseyeReleaseTimer = 0
 		preBirdCameraCFrame = nil
 		mouseFireHeld = false
 	end
@@ -793,15 +800,14 @@ RunService.RenderStepped:Connect(function(dt)
 		if groundedState then
 			sHoldTimer = 0
 			wHoldTimer = 0
+			birdseyeReleasePending = false
+			birdseyeReleaseTimer = 0
 		end
 
-		local shouldBirdseye = (not groundedState) and maneuverReady and wHoldTimer >= BIRDSEYE_TRIGGER_HOLD
-		if shouldBirdseye and not birdseyeActive then
-			birdseyeActive = true
-			preBirdCameraCFrame = camera.CFrame
-			camera.CameraType = Enum.CameraType.Scriptable
-		elseif (not shouldBirdseye) and birdseyeActive then
+		local function exitBirdseye()
 			birdseyeActive = false
+			birdseyeReleasePending = false
+			birdseyeReleaseTimer = 0
 			if preBirdCameraCFrame then
 				camera.CameraType = Enum.CameraType.Scriptable
 				camera.CFrame = preBirdCameraCFrame
@@ -813,6 +819,37 @@ RunService.RenderStepped:Connect(function(dt)
 				camera.CameraSubject = humanoid
 			end
 			camera.CameraType = Enum.CameraType.Follow
+		end
+
+		local shouldBirdseye = (not groundedState) and maneuverReady and wHoldTimer >= BIRDSEYE_TRIGGER_HOLD
+		if shouldBirdseye and not birdseyeActive then
+			birdseyeActive = true
+			birdseyeReleasePending = false
+			birdseyeReleaseTimer = 0
+			preBirdCameraCFrame = camera.CFrame
+			camera.CameraType = Enum.CameraType.Scriptable
+		elseif shouldBirdseye and birdseyeActive then
+			birdseyeReleasePending = false
+			birdseyeReleaseTimer = 0
+		elseif (not shouldBirdseye) and birdseyeActive then
+			local body = getPilotBody()
+			if not birdseyeReleasePending then
+				local noseDownEnough = body and body.CFrame.LookVector.Y < BIRDSEYE_RELEASE_TILT_Y
+				if noseDownEnough then
+					birdseyeReleasePending = true
+					birdseyeReleaseTimer = 0
+				else
+					exitBirdseye()
+				end
+			end
+			if birdseyeReleasePending then
+				birdseyeReleaseTimer += dt
+				local clearTilt = (not body) or body.CFrame.LookVector.Y >= BIRDSEYE_RELEASE_CLEAR_Y
+				local timedOut = birdseyeReleaseTimer >= BIRDSEYE_RELEASE_MAX_DELAY
+				if clearTilt or timedOut then
+					exitBirdseye()
+				end
+			end
 		end
 
 		if birdseyeActive then
