@@ -33,6 +33,7 @@ local lockedTargetId: string? = nil
 local AUTOAIM_CONE_LENGTH = 220
 local AUTOAIM_CONE_ANGLE_DEG = 18
 local AUTOAIM_CONE_COS = math.cos(math.rad(AUTOAIM_CONE_ANGLE_DEG))
+local AUTOAIM_CONE_TAN = math.tan(math.rad(AUTOAIM_CONE_ANGLE_DEG))
 local AUTOAIM_RING_SEGMENTS = 12
 local BOMB_RING_SEGMENTS = 20
 local BOMB_RING_RADIUS = 10
@@ -55,6 +56,7 @@ local BOMB_CLICK_COOLDOWN = 0.25
 local mouseFireHeld = false
 local birdseyeReleasePending = false
 local birdseyeReleaseTimer = 0
+local planeHealthBars: { [BasePart]: BillboardGui } = {}
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -309,6 +311,119 @@ local function getPlaneBodyByTargetId(targetId: string?): BasePart?
 		end
 	end
 	return nil
+end
+
+local function getLocalPilotTargetId(): string?
+	local body = getPilotBody()
+	if not body then
+		return nil
+	end
+	local id = body:GetAttribute("TargetId")
+	return if typeof(id) == "string" then id else nil
+end
+
+local function createPlaneHealthBar(body: BasePart): BillboardGui
+	local gui3d = Instance.new("BillboardGui")
+	gui3d.Name = "PlaneHealthBar"
+	gui3d.Size = UDim2.new(0, 72, 0, 12)
+	gui3d.StudsOffset = Vector3.new(0, 6.2, 0)
+	gui3d.AlwaysOnTop = true
+	gui3d.MaxDistance = 1800
+	gui3d.Adornee = body
+	gui3d.Parent = gui
+
+	local back = Instance.new("Frame")
+	back.Name = "Back"
+	back.Size = UDim2.fromScale(1, 1)
+	back.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+	back.BorderSizePixel = 0
+	back.Parent = gui3d
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(110, 235, 140)
+	fill.BorderSizePixel = 0
+	fill.Parent = back
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 1
+	stroke.Color = Color3.fromRGB(0, 0, 0)
+	stroke.Transparency = 0.2
+	stroke.Parent = back
+
+	return gui3d
+end
+
+local function isBodyInAutoAimCone(pilotBody: BasePart, targetBody: BasePart): boolean
+	if targetBody == pilotBody then
+		return false
+	end
+	local origin = pilotBody.Position + pilotBody.CFrame.LookVector * 8 + pilotBody.CFrame.UpVector * 1.2
+	local forward = pilotBody.CFrame.LookVector
+	local center = targetBody.Position
+	local ext = targetBody.Size * 0.5
+	local radius = math.sqrt(ext.X * ext.X + ext.Y * ext.Y + ext.Z * ext.Z)
+	local toCenter = center - origin
+	local along = toCenter:Dot(forward)
+	if along < -radius or along > AUTOAIM_CONE_LENGTH + radius then
+		return false
+	end
+	local radial = (toCenter - forward * along).Magnitude
+	local coneRadius = math.max(0, along) * AUTOAIM_CONE_TAN
+	return radial <= coneRadius + radius
+end
+
+local function updatePlaneHealthBars()
+	local pilotBody = getPilotBody()
+	local showBars = pilotBody ~= nil and isPiloting()
+	local localTargetId = getLocalPilotTargetId()
+	local seen: { [BasePart]: boolean } = {}
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if inst:IsA("BasePart") and inst.Name == "Body" then
+			local targetIdAttr = inst:GetAttribute("TargetId")
+			if typeof(targetIdAttr) == "string" then
+				local targetId = targetIdAttr :: string
+				if targetId ~= localTargetId then
+					seen[inst] = true
+					local bar = planeHealthBars[inst]
+					if not bar or not bar.Parent then
+						bar = createPlaneHealthBar(inst)
+						planeHealthBars[inst] = bar
+					end
+					local inCone = showBars and pilotBody and isBodyInAutoAimCone(pilotBody, inst)
+					bar.Enabled = inCone == true
+					local maxHealth = 100
+					local health = tonumber(inst:GetAttribute("PlaneHealth")) or maxHealth
+					local destroyed = inst:GetAttribute("Destroyed") == true
+					local ratio = math.clamp(health / maxHealth, 0, 1)
+					local back = bar:FindFirstChild("Back")
+					local fill = back and back:FindFirstChild("Fill")
+					if fill and fill:IsA("Frame") then
+						fill.Size = UDim2.fromScale(ratio, 1)
+						if destroyed or ratio <= 0 then
+							fill.BackgroundColor3 = Color3.fromRGB(120, 120, 120)
+						elseif ratio > 0.55 then
+							fill.BackgroundColor3 = Color3.fromRGB(110, 235, 140)
+						elseif ratio > 0.25 then
+							fill.BackgroundColor3 = Color3.fromRGB(235, 190, 80)
+						else
+							fill.BackgroundColor3 = Color3.fromRGB(230, 90, 90)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	for body, bar in pairs(planeHealthBars) do
+		if (not seen[body]) or (not body.Parent) then
+			if bar and bar.Parent then
+				bar:Destroy()
+			end
+			planeHealthBars[body] = nil
+		end
+	end
 end
 
 local function getCharacterHumanoidAndRoot(): (Humanoid?, BasePart?)
@@ -751,6 +866,7 @@ RunService.RenderStepped:Connect(function(dt)
 
 	local piloting = isPiloting()
 	hud.Visible = piloting
+	updatePlaneHealthBars()
 
 	if piloting and not pilotCameraActive then
 		pilotCameraActive = true
