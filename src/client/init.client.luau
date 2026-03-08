@@ -1023,7 +1023,7 @@ RunService.RenderStepped:Connect(function(dt)
 
 	if pilotCameraActive then
 		local holdingSOnlyWithGas = sendPitch > 0.85 and math.abs(sendRoll) < 0.12 and sendThrottle > 0.1
-		local holdingWOnly = sendPitch < -0.85 and math.abs(sendRoll) < 0.12
+		local holdingWOnly = sendPitch < -0.85 and math.abs(sendRoll) < 0.12 and sendThrottle > 0.1
 		sHoldTimer = 0
 
 		if holdingWOnly then

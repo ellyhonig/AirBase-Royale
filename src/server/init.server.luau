@@ -1575,7 +1575,7 @@ RunService.Heartbeat:Connect(function(dt)
 				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
 			end
 
-			local straightDive = effectivePitchInput < -0.1 and math.abs(effectiveSteerInput) < 0.15 and state.speed >= TAKEOFF_SPEED
+			local straightDive = canThrottle and effectivePitchInput < -0.1 and math.abs(effectiveSteerInput) < 0.15 and state.speed >= TAKEOFF_SPEED
 			if straightDive then
 				state.gForceDiveCharge = math.min(1, state.gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
 			else
