@@ -97,6 +97,7 @@ local statusTick = 0
 local fuel = 100
 local grounded = true
 local refueling = false
+local airborneTime = 0
 
 local HALF_HEIGHT = body.Size.Y * 0.5
 local INPUT_SMOOTHING = 8
@@ -121,6 +122,8 @@ local MAX_DIVE_PITCH = math.rad(25)
 local MAX_DIVEBOMB_PITCH = math.rad(85)
 local GFORCE_BUILD_TIME = 3
 local GFORCE_DECAY_TIME = 3
+local TAKEOFF_PITCHDOWN_LOCKOUT = 0.35
+local TAXI_W_MAX_SPEED = 8
 local CLIMB_ACCEL = 16
 local DIVE_ACCEL = 18
 local GLIDE_SINK = 3.2
@@ -168,6 +171,7 @@ local function resetGroundState()
 	visualBank = 0
 	grounded = true
 	refueling = false
+	airborneTime = 0
 	local look = body.CFrame.LookVector
 	yaw = math.atan2(look.X, -look.Z)
 
@@ -198,7 +202,7 @@ seat:GetPropertyChangedSignal("Occupant"):Connect(function()
 	end
 
 	if pilotPlayer then
-		statusEvent:FireClient(pilotPlayer, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, false)
+		statusEvent:FireClient(pilotPlayer, 0, TAKEOFF_SPEED, false, 0, MAX_FUEL, true, false)
 	end
 
 	pilotPlayer = nil
@@ -241,12 +245,15 @@ RunService.Heartbeat:Connect(function(dt)
 	local canThrottle = throttleInput > 0.01 and fuel > 0
 	refueling = false
 	if grounded then
+		local forwardCommand = pitchInput < -0.2
 		local reverseCommand = pitchInput > 0.2
-		if reverseCommand then
-			speed = math.max(-MAX_REVERSE_SPEED, speed - GROUND_REVERSE_ACCEL * dt)
-		elseif canThrottle then
+		if canThrottle then
 			speed = math.min(MAX_GROUND_SPEED, speed + GROUND_ACCEL * dt)
 			fuel = math.max(0, fuel - FUEL_BURN_PER_SECOND * dt)
+		elseif reverseCommand then
+			speed = math.max(-MAX_REVERSE_SPEED, speed - GROUND_REVERSE_ACCEL * dt)
+		elseif forwardCommand then
+			speed = math.min(TAXI_W_MAX_SPEED, speed + (GROUND_ACCEL * 0.22) * dt)
 		elseif speed > 0 then
 			speed = math.max(0, speed - GROUND_DRAG * dt)
 		elseif speed < 0 then
@@ -277,6 +284,7 @@ RunService.Heartbeat:Connect(function(dt)
 			pitchAngle = math.rad(6)
 		end
 	else
+		airborneTime += dt
 		if canThrottle then
 			speed = math.min(AIR_MAX_SPEED, speed + AIR_ACCEL * dt)
 			fuel = math.max(0, fuel - FUEL_BURN_PER_SECOND * dt)
@@ -284,17 +292,22 @@ RunService.Heartbeat:Connect(function(dt)
 			speed = math.max(AIR_MIN_SPEED, speed - AIR_DRAG * dt)
 		end
 
+		local effectivePitchInput = pitchInput
+		if airborneTime < TAKEOFF_PITCHDOWN_LOCKOUT and effectivePitchInput < 0 then
+			effectivePitchInput = 0
+		end
+
 		local speedRatio = math.clamp(speed / AIR_MAX_SPEED, 0, 1)
 		yaw += steerInput * AIR_TURN_RATE * math.clamp(speedRatio, 0.3, 1) * dt
 
-		local liftEngaged = canThrottle and pitchInput > 0.1 and speed >= TAKEOFF_SPEED
+		local liftEngaged = canThrottle and effectivePitchInput > 0.1 and speed >= TAKEOFF_SPEED
 		if liftEngaged then
 			gForceLiftCharge = math.min(1, gForceLiftCharge + (dt / GFORCE_BUILD_TIME))
 		else
 			gForceLiftCharge = math.max(0, gForceLiftCharge - (dt / GFORCE_DECAY_TIME))
 		end
 
-		local straightDive = pitchInput < -0.1 and math.abs(steerInput) < 0.15 and speed >= TAKEOFF_SPEED
+		local straightDive = effectivePitchInput < -0.1 and math.abs(steerInput) < 0.15 and speed >= TAKEOFF_SPEED
 		local diveEngaged = straightDive
 		if diveEngaged then
 			gForceDiveCharge = math.min(1, gForceDiveCharge + (dt / GFORCE_BUILD_TIME))
@@ -312,19 +325,19 @@ RunService.Heartbeat:Connect(function(dt)
 			verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - speed / TAKEOFF_SPEED)) * dt
 		else
 			local targetPitch = 0
-			if pitchInput >= 0 then
-				targetPitch = pitchInput * effectiveMaxPitchUp
+			if effectivePitchInput >= 0 then
+				targetPitch = effectivePitchInput * effectiveMaxPitchUp
 			else
 				-- Only straight W gets deep divebomb; W+A/D keeps normal dive control.
 				local diveLimit = straightDive and effectiveMaxDivePitch or MAX_DIVE_PITCH
-				targetPitch = pitchInput * diveLimit
+				targetPitch = effectivePitchInput * diveLimit
 			end
 			targetPitch = math.clamp(targetPitch, -effectiveMaxDivePitch, effectiveMaxPitchUp)
 			pitchAngle += (targetPitch - pitchAngle) * math.min(1, dt * 3)
-			if pitchInput >= 0 then
-				verticalSpeed += pitchInput * CLIMB_ACCEL * speedRatio * dt
+			if effectivePitchInput >= 0 then
+				verticalSpeed += effectivePitchInput * CLIMB_ACCEL * speedRatio * dt
 			else
-				verticalSpeed += pitchInput * DIVE_ACCEL * dt
+				verticalSpeed += effectivePitchInput * DIVE_ACCEL * dt
 			end
 			if not canThrottle then
 				verticalSpeed -= GLIDE_SINK * dt
@@ -347,6 +360,7 @@ RunService.Heartbeat:Connect(function(dt)
 			grounded = true
 			pitchAngle = 0
 			verticalSpeed = 0
+			airborneTime = 0
 			speed = math.max(0, speed - LANDING_FRICTION * dt)
 			forward = Vector3.new(math.sin(yaw), 0, -math.cos(yaw))
 		end
@@ -359,6 +373,6 @@ RunService.Heartbeat:Connect(function(dt)
 	statusTick += dt
 	if pilotPlayer and statusTick >= 0.1 then
 		statusTick = 0
-		statusEvent:FireClient(pilotPlayer, speed, TAKEOFF_SPEED, liftoffReady, fuel, MAX_FUEL, refueling)
+		statusEvent:FireClient(pilotPlayer, speed, TAKEOFF_SPEED, liftoffReady, fuel, MAX_FUEL, grounded, refueling)
 	end
 end)
