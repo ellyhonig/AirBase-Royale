@@ -124,6 +124,7 @@ type PlaneState = {
 	gForceDiveCharge: number,
 	verticalSpeed: number,
 	visualBank: number,
+	maneuverBlend: number,
 	statusTick: number,
 	fuel: number,
 	grounded: boolean,
@@ -205,6 +206,7 @@ local function resetGroundState(state: PlaneState)
 	state.gForceDiveCharge = 0
 	state.verticalSpeed = 0
 	state.visualBank = 0
+	state.maneuverBlend = 0
 	state.grounded = true
 	state.refueling = false
 	state.airborneTime = 0
@@ -376,6 +378,7 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		gForceDiveCharge = 0,
 		verticalSpeed = 0,
 		visualBank = 0,
+		maneuverBlend = 0,
 		statusTick = 0,
 		fuel = MAX_FUEL,
 		grounded = true,
@@ -1099,7 +1102,12 @@ RunService.Heartbeat:Connect(function(dt)
 			local heightAboveGround = state.body.Position.Y - (currentGroundY + halfHeight)
 			local canManeuver = heightAboveGround >= MIN_MANEUVER_HEIGHT
 			state.maneuverReady = canManeuver
-			local effectiveSteerInput = canManeuver and state.steerInput or 0
+			if canManeuver then
+				state.maneuverBlend = math.min(1, state.maneuverBlend + dt * 2.8)
+			else
+				state.maneuverBlend = math.max(0, state.maneuverBlend - dt * 5)
+			end
+			local effectiveSteerInput = state.steerInput * state.maneuverBlend
 			if not canManeuver and effectivePitchInput < 0 then
 				effectivePitchInput = 0
 			end
@@ -1172,7 +1180,7 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 
 			local baseCFrame = CFrame.lookAt(position, position + forward, Vector3.yAxis)
-			local rollVisual = canManeuver and state.visualBank or 0
+			local rollVisual = state.visualBank * state.maneuverBlend
 			state.model:PivotTo(baseCFrame * CFrame.Angles(0, 0, rollVisual))
 		end
 
