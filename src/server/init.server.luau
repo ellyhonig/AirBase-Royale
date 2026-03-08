@@ -113,6 +113,7 @@ local TARGET_TOTAL_COMBATANTS = 16
 local ARENA_CENTER = Vector3.new(0, 5, 0)
 local ARENA_RADIUS = 900
 local EXTRA_RING_RADIUS_STEP = 360
+local LOBBY_CENTER = ARENA_CENTER + Vector3.new(0, 26, 0)
 
 type PlaneState = {
 	player: Player,
@@ -167,6 +168,10 @@ type PlaneState = {
 local statesByPlayer: { [Player]: PlaneState } = {}
 local npcContainers: { Model } = {}
 local lastTwoRewardGranted = false
+local lobbyModel: Model? = nil
+local lobbySpawn: SpawnLocation? = nil
+local joinBattlePrompt: ProximityPrompt? = nil
+local lobbyCharacterConns: { [Player]: RBXScriptConnection } = {}
 
 local destroyPlane: (state: PlaneState) -> ()
 local eliminatePlayerFromMatch: (state: PlaneState, reason: string) -> ()
@@ -228,6 +233,183 @@ local function checkLastTwoRewards()
 		local currency = getOrCreateCurrencyStat(st.player)
 		currency.Value += LAST_TWO_REWARD
 	end
+end
+
+local function teleportCharacterToLobby(player: Player, character: Model)
+	local spawn = lobbySpawn
+	if not spawn then
+		return
+	end
+	local root = character:FindFirstChild("HumanoidRootPart") or character:WaitForChild("HumanoidRootPart", 5)
+	if root and root:IsA("BasePart") then
+		root.CFrame = spawn.CFrame + Vector3.new(0, 3, 0)
+	end
+end
+
+local function bindPlayerToLobbySpawn(player: Player)
+	if lobbyCharacterConns[player] then
+		lobbyCharacterConns[player]:Disconnect()
+		lobbyCharacterConns[player] = nil
+	end
+	lobbyCharacterConns[player] = player.CharacterAdded:Connect(function(character)
+		task.defer(function()
+			if statesByPlayer[player] then
+				return
+			end
+			teleportCharacterToLobby(player, character)
+		end)
+	end)
+	if player.Character and not statesByPlayer[player] then
+		task.defer(function()
+			if player.Character then
+				teleportCharacterToLobby(player, player.Character)
+			end
+		end)
+	end
+end
+
+local function createShopSlot(parent: Instance, slotIndex: number, label: string, color: Color3, isOwned: boolean)
+	local slot = Instance.new("Part")
+	slot.Name = "PlaneSlot" .. tostring(slotIndex)
+	slot.Anchored = true
+	slot.Size = Vector3.new(18, 8, 18)
+	slot.Material = Enum.Material.SmoothPlastic
+	slot.Color = color
+	slot.TopSurface = Enum.SurfaceType.Smooth
+	slot.BottomSurface = Enum.SurfaceType.Smooth
+	slot.Position = LOBBY_CENTER + Vector3.new((slotIndex - 2) * 24, -3, 34)
+	slot.Parent = parent
+
+	local sign = Instance.new("Part")
+	sign.Name = "Sign"
+	sign.Anchored = true
+	sign.Size = Vector3.new(16, 9, 1)
+	sign.Material = Enum.Material.SmoothPlastic
+	sign.Color = Color3.fromRGB(20, 20, 20)
+	sign.Position = slot.Position + Vector3.new(0, 7.5, 9.5)
+	sign.Parent = parent
+
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.Parent = sign
+
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.TextScaled = true
+	text.Font = Enum.Font.GothamBold
+	text.TextColor3 = Color3.fromRGB(240, 240, 240)
+	text.Text = if isOwned then (label .. "\nOwned") else (label .. "\nEmpty Slot")
+	text.Parent = gui
+
+	local planeModel = Instance.new("Model")
+	planeModel.Name = "DisplayPlane" .. tostring(slotIndex)
+	planeModel.Parent = parent
+
+	local body = Instance.new("Part")
+	body.Name = "Body"
+	body.Anchored = true
+	body.Size = Vector3.new(6, 1.6, 15)
+	body.Material = Enum.Material.Metal
+	body.Color = Color3.fromRGB(70, 70, 70)
+	body.TopSurface = Enum.SurfaceType.Smooth
+	body.BottomSurface = Enum.SurfaceType.Smooth
+	body.CanCollide = false
+	body.CanTouch = false
+	body.CanQuery = false
+	body.CFrame = CFrame.new(slot.Position + Vector3.new(0, slot.Size.Y * 0.5 + body.Size.Y * 0.5 + 0.2, 0)) * CFrame.Angles(0, math.rad(180), 0)
+	body.Parent = planeModel
+
+	local wing = Instance.new("Part")
+	wing.Name = "Wing"
+	wing.Anchored = true
+	wing.Size = Vector3.new(16, 0.8, 3.5)
+	wing.Material = Enum.Material.Metal
+	wing.Color = Color3.fromRGB(85, 85, 85)
+	wing.TopSurface = Enum.SurfaceType.Smooth
+	wing.BottomSurface = Enum.SurfaceType.Smooth
+	wing.CanCollide = false
+	wing.CanTouch = false
+	wing.CanQuery = false
+	wing.CFrame = body.CFrame
+	wing.Parent = planeModel
+
+	local function addDisplayDecor(name: string, size: Vector3, offset: Vector3, partColor: Color3, shape: Enum.PartType?)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.Size = size
+		p.Shape = shape or Enum.PartType.Block
+		p.Material = Enum.Material.Metal
+		p.Color = partColor
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CFrame = body.CFrame * CFrame.new(offset)
+		p.Parent = planeModel
+	end
+
+	addDisplayDecor("NoseCone", Vector3.new(2.2, 1.8, 2.2), Vector3.new(0, 0, -8.2), Color3.fromRGB(95, 95, 95), Enum.PartType.Ball)
+	addDisplayDecor("TailFin", Vector3.new(0.6, 3.2, 2.2), Vector3.new(0, 1.8, 6.2), Color3.fromRGB(86, 86, 86), nil)
+	addDisplayDecor("TailWingL", Vector3.new(4.2, 0.3, 1.6), Vector3.new(-3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
+	addDisplayDecor("TailWingR", Vector3.new(4.2, 0.3, 1.6), Vector3.new(3, 0.35, 6), Color3.fromRGB(86, 86, 86), nil)
+end
+
+local function createLobby()
+	if lobbyModel and lobbyModel.Parent then
+		return
+	end
+	lobbyModel = Instance.new("Model")
+	lobbyModel.Name = "Lobby"
+	lobbyModel.Parent = workspace
+
+	local platform = Instance.new("Part")
+	platform.Name = "LobbyPlatform"
+	platform.Anchored = true
+	platform.Size = Vector3.new(180, 6, 130)
+	platform.Material = Enum.Material.Concrete
+	platform.Color = Color3.fromRGB(120, 120, 120)
+	platform.Position = LOBBY_CENTER + Vector3.new(0, -6, 0)
+	platform.TopSurface = Enum.SurfaceType.Smooth
+	platform.BottomSurface = Enum.SurfaceType.Smooth
+	platform.Parent = lobbyModel
+
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "LobbySpawn"
+	spawn.Neutral = true
+	spawn.Anchored = true
+	spawn.CanCollide = false
+	spawn.Size = Vector3.new(8, 1, 8)
+	spawn.Material = Enum.Material.Neon
+	spawn.Transparency = 0.2
+	spawn.Color = Color3.fromRGB(255, 235, 120)
+	spawn.Position = platform.Position + Vector3.new(0, platform.Size.Y * 0.5 + 1.2, -34)
+	spawn.Parent = lobbyModel
+	lobbySpawn = spawn
+
+	local joinPad = Instance.new("Part")
+	joinPad.Name = "JoinPad"
+	joinPad.Anchored = true
+	joinPad.Size = Vector3.new(26, 2, 26)
+	joinPad.Material = Enum.Material.Neon
+	joinPad.Color = Color3.fromRGB(70, 220, 110)
+	joinPad.Position = platform.Position + Vector3.new(0, platform.Size.Y * 0.5 + 1.1, 2)
+	joinPad.Parent = lobbyModel
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Enter Battle"
+	prompt.ObjectText = "Match Queue"
+	prompt.MaxActivationDistance = 12
+	prompt.HoldDuration = 0
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = joinPad
+	joinBattlePrompt = prompt
+
+	createShopSlot(lobbyModel, 1, "Default Plane", Color3.fromRGB(65, 65, 65), true)
+	createShopSlot(lobbyModel, 2, "Plane Slot 2", Color3.fromRGB(95, 95, 95), false)
+	createShopSlot(lobbyModel, 3, "Plane Slot 3", Color3.fromRGB(95, 95, 95), false)
 end
 
 local function getUsedPlayerSlots(): { [number]: boolean }
@@ -857,7 +1039,11 @@ local function refreshNpcFill()
 	end
 	npcContainers = {}
 
-	local desiredNpcCount = math.max(0, TARGET_TOTAL_COMBATANTS - #Players:GetPlayers())
+	local activeHumanCount = 0
+	for _ in pairs(statesByPlayer) do
+		activeHumanCount += 1
+	end
+	local desiredNpcCount = math.max(0, TARGET_TOTAL_COMBATANTS - activeHumanCount)
 	if desiredNpcCount <= 0 then
 		return
 	end
@@ -1455,7 +1641,14 @@ local function dropBomb(state: PlaneState)
 end
 
 local function addPlayer(player: Player)
+	if statesByPlayer[player] then
+		return
+	end
 	getOrCreateCurrencyStat(player)
+	if lobbyCharacterConns[player] then
+		lobbyCharacterConns[player]:Disconnect()
+		lobbyCharacterConns[player] = nil
+	end
 	local slot = acquirePlayerSlot()
 	local state = createIslandAndPlane(player, slot)
 	statesByPlayer[player] = state
@@ -1465,6 +1658,10 @@ end
 local function removePlayer(player: Player)
 	local state = statesByPlayer[player]
 	if not state then
+		if lobbyCharacterConns[player] then
+			lobbyCharacterConns[player]:Disconnect()
+			lobbyCharacterConns[player] = nil
+		end
 		return
 	end
 	if state.model then
@@ -1480,17 +1677,37 @@ local function removePlayer(player: Player)
 		state.charDiedConn:Disconnect()
 	end
 	statesByPlayer[player] = nil
+	bindPlayerToLobbySpawn(player)
 	if #getAliveStates() <= 1 then
 		lastTwoRewardGranted = false
 	end
 	checkLastTwoRewards()
 	refreshNpcFill()
+	if lobbyCharacterConns[player] then
+		lobbyCharacterConns[player]:Disconnect()
+		lobbyCharacterConns[player] = nil
+	end
 end
 
-Players.PlayerAdded:Connect(addPlayer)
+Players.PlayerAdded:Connect(function(player)
+	getOrCreateCurrencyStat(player)
+	bindPlayerToLobbySpawn(player)
+end)
 Players.PlayerRemoving:Connect(removePlayer)
 for _, player in ipairs(Players:GetPlayers()) do
-	addPlayer(player)
+	getOrCreateCurrencyStat(player)
+	bindPlayerToLobbySpawn(player)
+end
+createLobby()
+for _, player in ipairs(Players:GetPlayers()) do
+	if player.Character and not statesByPlayer[player] then
+		teleportCharacterToLobby(player, player.Character)
+	end
+end
+if joinBattlePrompt then
+	joinBattlePrompt.Triggered:Connect(function(player)
+		addPlayer(player)
+	end)
 end
 refreshNpcFill()
 
