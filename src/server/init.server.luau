@@ -53,6 +53,7 @@ local BANK_SMOOTHING = 7
 local AIR_ACCEL = 20
 local AIR_DRAG = 4.5
 local AIR_MIN_SPEED = 5
+local AIR_GLIDE_MIN_SPEED = TAKEOFF_SPEED - 1
 local AIR_MAX_SPEED = 95
 local AIR_TURN_RATE = math.rad(40)
 local NORMAL_MAX_PITCH_UP = math.rad(25)
@@ -66,9 +67,11 @@ local TAXI_W_MAX_SPEED = MAX_REVERSE_SPEED
 local MIN_MANEUVER_HEIGHT = 14
 local CLIMB_ACCEL = 16
 local DIVE_ACCEL = 18
+local DIVE_SPEED_GAIN = 14
 local GLIDE_SINK = 3.2
 local STALL_SINK = 5.5
 local LANDING_FRICTION = 10
+local UNPOWERED_MAX_SINK_SPEED = -8
 local MAX_FUEL = 50
 local FUEL_BURN_PER_SECOND = 2 -- 100 / 50s hold
 local REFUEL_SECONDS_FULL = 10
@@ -1976,16 +1979,17 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		else
 			state.airborneTime += dt
+			local effectivePitchInput = state.pitchInput
+			if state.airborneTime < TAKEOFF_PITCHDOWN_LOCKOUT and effectivePitchInput < 0 then
+				effectivePitchInput = 0
+			end
 			if canThrottle then
 				state.speed = math.min(AIR_MAX_SPEED, state.speed + AIR_ACCEL * state.config.airAccelMul * dt)
 				state.fuel = math.max(0, state.fuel - FUEL_BURN_PER_SECOND * dt)
 			else
-				state.speed = math.max(AIR_MIN_SPEED, state.speed - AIR_DRAG * dt)
-			end
-
-			local effectivePitchInput = state.pitchInput
-			if state.airborneTime < TAKEOFF_PITCHDOWN_LOCKOUT and effectivePitchInput < 0 then
-				effectivePitchInput = 0
+				local divingUnpowered = effectivePitchInput < -0.05
+				local glideFloor = if divingUnpowered then AIR_MIN_SPEED else AIR_GLIDE_MIN_SPEED
+				state.speed = math.max(glideFloor, state.speed - AIR_DRAG * dt)
 			end
 
 			local currentGroundY = getGroundY(state, state.body.Position)
@@ -2029,10 +2033,20 @@ RunService.Heartbeat:Connect(function(dt)
 			local effectiveMaxDivePitch = MAX_DIVE_PITCH + (MAX_DIVEBOMB_PITCH - MAX_DIVE_PITCH) * state.gForceDiveCharge
 
 			if state.speed < TAKEOFF_SPEED then
-				state.pitchAngle += (0 - state.pitchAngle) * math.min(1, dt * 3.5)
+				local canDiveBelowLiftoff = effectivePitchInput < -0.05
+				local targetPitch = 0
+				if canDiveBelowLiftoff then
+					targetPitch = effectivePitchInput * MAX_DIVE_PITCH
+				end
+				state.pitchAngle += (targetPitch - state.pitchAngle) * math.min(1, dt * 3.5)
 				state.gForceLiftCharge = math.max(0, state.gForceLiftCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
 				state.gForceDiveCharge = math.max(0, state.gForceDiveCharge - (dt / (GFORCE_DECAY_TIME * state.config.gForceDecayMul)))
 				state.verticalSpeed -= (GLIDE_SINK + STALL_SINK * (1 - state.speed / TAKEOFF_SPEED)) * dt
+				if canDiveBelowLiftoff then
+					-- Diving converts altitude into airspeed while below lift speed.
+					state.verticalSpeed += effectivePitchInput * DIVE_ACCEL * state.config.diveAccelMul * 0.8 * dt
+					state.speed = math.min(AIR_MAX_SPEED, state.speed + (-effectivePitchInput) * DIVE_SPEED_GAIN * state.config.diveAccelMul * dt)
+				end
 			else
 				local targetPitch = 0
 				if effectivePitchInput >= 0 then
@@ -2050,10 +2064,16 @@ RunService.Heartbeat:Connect(function(dt)
 				end
 				if not canThrottle then
 					state.verticalSpeed -= GLIDE_SINK * dt
+					if effectivePitchInput < -0.05 then
+						state.speed = math.min(AIR_MAX_SPEED, state.speed + (-effectivePitchInput) * DIVE_SPEED_GAIN * state.config.diveAccelMul * dt)
+					end
 				end
 			end
 
 			state.verticalSpeed = math.clamp(state.verticalSpeed, -26, 16)
+			if not canThrottle then
+				state.verticalSpeed = math.max(state.verticalSpeed, UNPOWERED_MAX_SINK_SPEED)
+			end
 
 			local forward = Vector3.new(
 				math.sin(state.yaw) * math.cos(state.pitchAngle),
