@@ -8,6 +8,7 @@ local player = Players.LocalPlayer
 local controlEvent = ReplicatedStorage:WaitForChild("PlaneControlEvent")
 local statusEvent = ReplicatedStorage:WaitForChild("PlaneStatusEvent")
 local camera = workspace.CurrentCamera
+local ocean = workspace:FindFirstChild("Ocean")
 
 local pitch = 0
 local roll = 0
@@ -24,6 +25,24 @@ local birdseyeActive = false
 local preBirdCameraCFrame: CFrame? = nil
 local groundedState = true
 local maneuverReady = false
+local inWaterState = false
+local swimStateCooldown = 0
+
+local AUTOAIM_CONE_LENGTH = 220
+local AUTOAIM_CONE_ANGLE_DEG = 18
+local AUTOAIM_CONE_COS = math.cos(math.rad(AUTOAIM_CONE_ANGLE_DEG))
+local AUTOAIM_RING_SEGMENTS = 12
+local BOMB_RING_SEGMENTS = 20
+local BOMB_RING_RADIUS = 10
+local BOMB_MAX_SIM_TIME = 14
+local BOMB_SIM_DT = 0.08
+local DEBUG_MODES = { "Cone", "Bomb" }
+local debugModeIndex = 1
+local debugFolder: Folder? = nil
+local debugRays: { BasePart } = {}
+local debugRing: { BasePart } = {}
+local debugTargetMarker: BasePart? = nil
+local bombRing: { BasePart } = {}
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "PlaneControls"
@@ -103,6 +122,17 @@ statusText.TextSize = 18
 statusText.Text = "Grounded"
 statusText.Parent = hud
 
+local debugModeText = Instance.new("TextLabel")
+debugModeText.Name = "DebugModeText"
+debugModeText.BackgroundTransparency = 1
+debugModeText.Position = UDim2.new(1, -170, 0, 8)
+debugModeText.Size = UDim2.new(0, 160, 0, 34)
+debugModeText.TextXAlignment = Enum.TextXAlignment.Right
+debugModeText.TextColor3 = Color3.fromRGB(160, 220, 255)
+debugModeText.TextSize = 16
+debugModeText.Text = "Debug: Cone"
+debugModeText.Parent = hud
+
 local activeTouch = {
 	LeftPad = nil :: InputObject?,
 	RightPad = nil :: InputObject?,
@@ -158,6 +188,226 @@ local function getPilotBody(): BasePart?
 	end
 
 	return nil
+end
+
+local function getCharacterHumanoidAndRoot(): (Humanoid?, BasePart?)
+	local character = player.Character
+	if not character then
+		return nil, nil
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		return humanoid, root
+	end
+	return humanoid, nil
+end
+
+local function ensureDebugCone()
+	if debugFolder and debugFolder.Parent then
+		return
+	end
+
+	debugFolder = Instance.new("Folder")
+	debugFolder.Name = "AutoAimDebug_" .. tostring(player.UserId)
+	debugFolder.Parent = workspace
+
+	local function newLinePart(name: string, color: Color3)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Material = Enum.Material.Neon
+		p.Color = color
+		p.Size = Vector3.new(0.14, 0.14, 1)
+		p.Transparency = 0.18
+		p.Parent = debugFolder
+		return p
+	end
+
+	debugRays = {}
+	for i = 1, AUTOAIM_RING_SEGMENTS do
+		table.insert(debugRays, newLinePart("Ray" .. i, Color3.fromRGB(75, 220, 255)))
+	end
+
+	debugRing = {}
+	for i = 1, AUTOAIM_RING_SEGMENTS do
+		table.insert(debugRing, newLinePart("Ring" .. i, Color3.fromRGB(40, 150, 230)))
+	end
+
+	bombRing = {}
+	for i = 1, BOMB_RING_SEGMENTS do
+		table.insert(bombRing, newLinePart("BombRing" .. i, Color3.fromRGB(255, 70, 70)))
+	end
+
+	debugTargetMarker = Instance.new("Part")
+	debugTargetMarker.Name = "TargetMarker"
+	debugTargetMarker.Shape = Enum.PartType.Ball
+	debugTargetMarker.Anchored = true
+	debugTargetMarker.CanCollide = false
+	debugTargetMarker.CanQuery = false
+	debugTargetMarker.CanTouch = false
+	debugTargetMarker.Material = Enum.Material.Neon
+	debugTargetMarker.Color = Color3.fromRGB(255, 90, 90)
+	debugTargetMarker.Size = Vector3.new(2.6, 2.6, 2.6)
+	debugTargetMarker.Transparency = 1
+	debugTargetMarker.Parent = debugFolder
+end
+
+local function setLinePart(part: BasePart, a: Vector3, b: Vector3)
+	local delta = b - a
+	local len = delta.Magnitude
+	if len < 0.001 then
+		part.Transparency = 1
+		return
+	end
+	part.Transparency = 0.18
+	part.Size = Vector3.new(0.14, 0.14, len)
+	part.CFrame = CFrame.lookAt((a + b) * 0.5, b, Vector3.yAxis)
+end
+
+local function hideDebugCone()
+	for _, p in ipairs(debugRays) do
+		p.Transparency = 1
+	end
+	for _, p in ipairs(debugRing) do
+		p.Transparency = 1
+	end
+	if debugTargetMarker then
+		debugTargetMarker.Transparency = 1
+	end
+end
+
+local function hideBombPreview()
+	for _, p in ipairs(bombRing) do
+		p.Transparency = 1
+	end
+end
+
+local function updateDebugAutoAimCone(planeBody: BasePart)
+	ensureDebugCone()
+
+	local forward = planeBody.CFrame.LookVector
+	local up = planeBody.CFrame.UpVector
+	local right = planeBody.CFrame.RightVector
+	local origin = planeBody.Position + forward * 6 + up * 1
+
+	local coneLength = AUTOAIM_CONE_LENGTH
+	local coneRadius = math.tan(math.rad(AUTOAIM_CONE_ANGLE_DEG)) * coneLength
+	local center = origin + forward * coneLength
+
+	local ringPoints: { Vector3 } = {}
+	for i = 1, AUTOAIM_RING_SEGMENTS do
+		local theta = ((i - 1) / AUTOAIM_RING_SEGMENTS) * math.pi * 2
+		local p = center + right * (math.cos(theta) * coneRadius) + up * (math.sin(theta) * coneRadius)
+		table.insert(ringPoints, p)
+		setLinePart(debugRays[i], origin, p)
+	end
+
+	for i = 1, AUTOAIM_RING_SEGMENTS do
+		local a = ringPoints[i]
+		local b = ringPoints[(i % AUTOAIM_RING_SEGMENTS) + 1]
+		setLinePart(debugRing[i], a, b)
+	end
+
+	local bestRoot: BasePart? = nil
+	local bestDot = AUTOAIM_CONE_COS
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player then
+			local ch = other.Character
+			local root = ch and ch:FindFirstChild("HumanoidRootPart")
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if root and root:IsA("BasePart") and hum and hum.Health > 0 then
+				local toTarget = root.Position - origin
+				local dist = toTarget.Magnitude
+				if dist > 0 and dist <= coneLength then
+					local dir = toTarget / dist
+					local dot = forward:Dot(dir)
+					if dot >= AUTOAIM_CONE_COS and dot >= bestDot then
+						bestDot = dot
+						bestRoot = root
+					end
+				end
+			end
+		end
+	end
+
+	if debugTargetMarker then
+		if bestRoot then
+			debugTargetMarker.Transparency = 0.05
+			debugTargetMarker.Position = bestRoot.Position + Vector3.new(0, 2.6, 0)
+		else
+			debugTargetMarker.Transparency = 1
+		end
+	end
+end
+
+local function findBombImpact(planeBody: BasePart): (Vector3?, Vector3?)
+	local look = planeBody.CFrame.LookVector
+	local lookFlat = Vector3.new(look.X, 0, look.Z)
+	if lookFlat.Magnitude < 0.001 then
+		lookFlat = Vector3.zAxis
+	else
+		lookFlat = lookFlat.Unit
+	end
+
+	local origin = planeBody.Position + lookFlat * 6 + Vector3.new(0, 1.5, 0)
+	local worldVelocity = planeBody.AssemblyLinearVelocity
+	local horizontalVelocity = Vector3.new(worldVelocity.X, 0, worldVelocity.Z)
+	local forwardSpeed = math.max(horizontalVelocity:Dot(lookFlat), 0)
+	-- Keep the marker in front of the aircraft even at very low forward speed.
+	forwardSpeed = math.max(forwardSpeed, 8)
+	local velocity = lookFlat * forwardSpeed + Vector3.new(0, worldVelocity.Y, 0)
+	local gravity = workspace.Gravity
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { planeBody.Parent }
+	local character = player.Character
+	if character then
+		table.insert(exclude, character)
+	end
+	params.FilterDescendantsInstances = exclude
+
+	local prev = origin
+	local t = BOMB_SIM_DT
+	while t <= BOMB_MAX_SIM_TIME do
+		local curr = origin + velocity * t + Vector3.new(0, -0.5 * gravity * t * t, 0)
+		local delta = curr - prev
+		local hit = workspace:Raycast(prev, delta, params)
+		if hit then
+			return hit.Position, hit.Normal
+		end
+		prev = curr
+		t += BOMB_SIM_DT
+	end
+
+	return nil, nil
+end
+
+local function updateBombPreview(planeBody: BasePart)
+	ensureDebugCone()
+	local impact, normal = findBombImpact(planeBody)
+	if not impact or not normal then
+		hideBombPreview()
+		return
+	end
+
+	local n = normal.Unit
+	local ref = math.abs(n:Dot(Vector3.yAxis)) > 0.98 and Vector3.xAxis or Vector3.yAxis
+	local u = (ref:Cross(n)).Unit
+	local v = (n:Cross(u)).Unit
+	local center = impact + n * 0.18
+
+	for i = 1, BOMB_RING_SEGMENTS do
+		local a0 = ((i - 1) / BOMB_RING_SEGMENTS) * math.pi * 2
+		local a1 = (i / BOMB_RING_SEGMENTS) * math.pi * 2
+		local p0 = center + u * math.cos(a0) * BOMB_RING_RADIUS + v * math.sin(a0) * BOMB_RING_RADIUS
+		local p1 = center + u * math.cos(a1) * BOMB_RING_RADIUS + v * math.sin(a1) * BOMB_RING_RADIUS
+		setLinePart(bombRing[i], p0, p1)
+	end
 end
 
 ContextActionService:BindActionAtPriority(
@@ -244,6 +494,12 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 
+	if input.KeyCode == Enum.KeyCode.Tab and isPiloting() then
+		debugModeIndex = (debugModeIndex % #DEBUG_MODES) + 1
+		debugModeText.Text = "Debug: " .. DEBUG_MODES[debugModeIndex]
+		return
+	end
+
 	if gameProcessed then
 		return
 	end
@@ -313,6 +569,8 @@ statusEvent.OnClientEvent:Connect(function(speedValue, liftoffSpeed, liftoffRead
 end)
 
 RunService.RenderStepped:Connect(function(dt)
+	swimStateCooldown = math.max(0, swimStateCooldown - dt)
+
 	local piloting = isPiloting()
 	hud.Visible = piloting
 
@@ -391,4 +649,53 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	controlEvent:FireServer(sendPitch, sendRoll, sendThrottle)
+
+	local pilotBody = getPilotBody()
+	if piloting and pilotBody then
+		if DEBUG_MODES[debugModeIndex] == "Cone" then
+			updateDebugAutoAimCone(pilotBody)
+			hideBombPreview()
+		else
+			hideDebugCone()
+			updateBombPreview(pilotBody)
+		end
+	else
+		hideDebugCone()
+		hideBombPreview()
+	end
+
+	-- Ocean behavior: when out of plane and low over ocean, float and force swim state.
+	if not ocean then
+		ocean = workspace:FindFirstChild("Ocean")
+	end
+	local humanoid, root = getCharacterHumanoidAndRoot()
+	if humanoid and root and ocean and (not piloting) then
+		local half = ocean.Size * 0.5
+		local localPos = ocean.CFrame:PointToObjectSpace(root.Position)
+		local inOceanXY = math.abs(localPos.X) <= half.X and math.abs(localPos.Z) <= half.Z
+		local waterSurfaceY = ocean.Position.Y + half.Y
+		local floatTargetY = waterSurfaceY + 0.8
+		local enterWater = inOceanXY and root.Position.Y <= waterSurfaceY + 2.5 and root.Position.Y >= waterSurfaceY - 12
+		local exitWater = (not inOceanXY) or root.Position.Y > waterSurfaceY + 4.5 or root.Position.Y < waterSurfaceY - 14
+		if enterWater then
+			inWaterState = true
+		elseif exitWater then
+			inWaterState = false
+		end
+
+		if inWaterState then
+			local currentState = humanoid:GetState()
+			if currentState ~= Enum.HumanoidStateType.Swimming and swimStateCooldown <= 0 then
+				humanoid:ChangeState(Enum.HumanoidStateType.Swimming)
+				swimStateCooldown = 0.45
+			end
+			local depth = floatTargetY - root.Position.Y
+			local vel = root.AssemblyLinearVelocity
+			local upAccel = math.clamp(depth * 14, -10, 12)
+			root.AssemblyLinearVelocity = Vector3.new(vel.X * 0.93, vel.Y * 0.7 + upAccel, vel.Z * 0.93)
+		end
+	else
+		inWaterState = false
+		swimStateCooldown = 0
+	end
 end)
