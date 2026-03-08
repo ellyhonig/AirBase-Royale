@@ -90,6 +90,15 @@ local BOMB_REARM_SECONDS_FULL = 10
 local BOMB_REARM_PER_SECOND = MAX_BOMBS / BOMB_REARM_SECONDS_FULL
 local BULLET_REARM_SECONDS_FULL = 10
 local BULLET_REARM_PER_SECOND = MAX_BULLETS / BULLET_REARM_SECONDS_FULL
+local INITIAL_BASE_FUEL_SUPPLY = MAX_FUEL * 3
+local INITIAL_BASE_BULLET_SUPPLY = MAX_BULLETS * 3
+local INITIAL_BASE_BOMB_SUPPLY = MAX_BOMBS * 3
+local GUN_SILO_DRAIN_FUEL = 6
+local GUN_SILO_DRAIN_BULLETS = 2
+local GUN_SILO_DRAIN_BOMBS = 0.35
+local BOMB_SILO_DRAIN_FUEL = 24
+local BOMB_SILO_DRAIN_BULLETS = 8
+local BOMB_SILO_DRAIN_BOMBS = 1.5
 local MAX_PLANE_HEALTH = 100
 local GUN_PLANE_DAMAGE = 8
 local BOMB_PLANE_DAMAGE = 40
@@ -146,6 +155,9 @@ type PlaneState = {
 	boostFxRight: ParticleEmitter,
 	lockedTargetId: string?,
 	liftoffAssist: number,
+	fuelSupply: number,
+	bulletSupply: number,
+	bombSupply: number,
 }
 
 local statesByPlayer: { [Player]: PlaneState } = {}
@@ -274,6 +286,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	island.BottomSurface = Enum.SurfaceType.Smooth
 	island.Material = Enum.Material.Grass
 	island.Color = Color3.fromRGB(96, 140, 84)
+	island:SetAttribute("FuelSupply", INITIAL_BASE_FUEL_SUPPLY)
+	island:SetAttribute("BulletSupply", INITIAL_BASE_BULLET_SUPPLY)
+	island:SetAttribute("BombSupply", INITIAL_BASE_BOMB_SUPPLY)
 	island.Parent = islandModel
 
 	local topY = island.Position.Y + island.Size.X * 0.5
@@ -304,6 +319,39 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 	refuelZone.Color = Color3.fromRGB(70, 255, 90)
 	refuelZone.Transparency = 0.72
 	refuelZone.Parent = islandModel
+
+	local function addSilo(name: string, color: Color3, offset: Vector3)
+		local silo = Instance.new("Part")
+		silo.Name = name
+		silo.Shape = Enum.PartType.Cylinder
+		silo.Anchored = true
+		silo.Size = Vector3.new(40, 20, 20)
+		silo.CFrame = CFrame.new(island.Position + offset) * CFrame.Angles(0, 0, math.rad(90))
+		silo.Material = Enum.Material.Metal
+		silo.Color = color
+		silo.TopSurface = Enum.SurfaceType.Smooth
+		silo.BottomSurface = Enum.SurfaceType.Smooth
+		silo:SetAttribute("OwnerUserId", player.UserId)
+		if name == "BlackSilo" then
+			silo:SetAttribute("SupplyAttr", "FuelSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_FUEL_SUPPLY)
+			silo:SetAttribute("DisplayName", "Fuel")
+		elseif name == "RedSilo" then
+			silo:SetAttribute("SupplyAttr", "BombSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_BOMB_SUPPLY)
+			silo:SetAttribute("DisplayName", "Bombs")
+		elseif name == "SilverSilo" then
+			silo:SetAttribute("SupplyAttr", "BulletSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_BULLET_SUPPLY)
+			silo:SetAttribute("DisplayName", "Bullets")
+		end
+		silo:SetAttribute("LastHitAt", 0)
+		silo.Parent = islandModel
+	end
+
+	addSilo("BlackSilo", Color3.fromRGB(22, 22, 22), Vector3.new(-55, 20, -35))
+	addSilo("RedSilo", Color3.fromRGB(170, 38, 38), Vector3.new(-30, 20, -55))
+	addSilo("SilverSilo", Color3.fromRGB(175, 182, 190), Vector3.new(-58, 20, -10))
 
 	local planeModel = Instance.new("Model")
 	planeModel.Name = player.Name .. "_Plane"
@@ -452,6 +500,9 @@ local function createIslandAndPlane(player: Player, slot: number): PlaneState
 		boostFxRight = boostFxRight,
 		lockedTargetId = nil,
 		liftoffAssist = 0,
+		fuelSupply = INITIAL_BASE_FUEL_SUPPLY,
+		bulletSupply = INITIAL_BASE_BULLET_SUPPLY,
+		bombSupply = INITIAL_BASE_BOMB_SUPPLY,
 	}
 
 	prompt.Triggered:Connect(function(triggerPlayer)
@@ -619,9 +670,45 @@ local function createNpcIslandAndPlane(slot: number, npcIndex: number): Model
 	island.BottomSurface = Enum.SurfaceType.Smooth
 	island.Material = Enum.Material.Grass
 	island.Color = Color3.fromRGB(96, 140, 84)
+	island:SetAttribute("FuelSupply", INITIAL_BASE_FUEL_SUPPLY)
+	island:SetAttribute("BulletSupply", INITIAL_BASE_BULLET_SUPPLY)
+	island:SetAttribute("BombSupply", INITIAL_BASE_BOMB_SUPPLY)
 	island.Parent = container
 
 	local topY = island.Position.Y + island.Size.X * 0.5
+
+	local function addSilo(name: string, color: Color3, offset: Vector3)
+		local silo = Instance.new("Part")
+		silo.Name = name
+		silo.Shape = Enum.PartType.Cylinder
+		silo.Anchored = true
+		silo.Size = Vector3.new(40, 20, 20)
+		silo.CFrame = CFrame.new(island.Position + offset) * CFrame.Angles(0, 0, math.rad(90))
+		silo.Material = Enum.Material.Metal
+		silo.Color = color
+		silo.TopSurface = Enum.SurfaceType.Smooth
+		silo.BottomSurface = Enum.SurfaceType.Smooth
+		silo:SetAttribute("OwnerUserId", -1)
+		if name == "BlackSilo" then
+			silo:SetAttribute("SupplyAttr", "FuelSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_FUEL_SUPPLY)
+			silo:SetAttribute("DisplayName", "Fuel")
+		elseif name == "RedSilo" then
+			silo:SetAttribute("SupplyAttr", "BombSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_BOMB_SUPPLY)
+			silo:SetAttribute("DisplayName", "Bombs")
+		elseif name == "SilverSilo" then
+			silo:SetAttribute("SupplyAttr", "BulletSupply")
+			silo:SetAttribute("MaxSupply", INITIAL_BASE_BULLET_SUPPLY)
+			silo:SetAttribute("DisplayName", "Bullets")
+		end
+		silo:SetAttribute("LastHitAt", 0)
+		silo.Parent = container
+	end
+
+	addSilo("BlackSilo", Color3.fromRGB(22, 22, 22), Vector3.new(-55, 20, -35))
+	addSilo("RedSilo", Color3.fromRGB(170, 38, 38), Vector3.new(-30, 20, -55))
+	addSilo("SilverSilo", Color3.fromRGB(175, 182, 190), Vector3.new(-58, 20, -10))
 
 	local planeModel = Instance.new("Model")
 	planeModel.Name = "Plane"
@@ -817,6 +904,115 @@ local function getStateByPlaneModel(model: Model?): PlaneState?
 		end
 	end
 	return nil
+end
+
+local function getStateByIslandPart(part: BasePart): PlaneState?
+	for _, st in pairs(statesByPlayer) do
+		if part:IsDescendantOf(st.islandModel) then
+			return st
+		end
+	end
+	return nil
+end
+
+local function getIslandRootFromPart(part: BasePart): BasePart?
+	local model = part:FindFirstAncestorOfClass("Model")
+	if not model then
+		return nil
+	end
+	local island = model:FindFirstChild("Island")
+	if island and island:IsA("BasePart") then
+		return island
+	end
+	return nil
+end
+
+local function applySiloDrain(shooter: PlaneState?, targetBase: PlaneState?, targetIsland: BasePart?, resource: string, amount: number)
+	if amount <= 0 then
+		return
+	end
+	local drained = 0
+	if resource == "fuel" then
+		if targetBase then
+			local before = targetBase.fuelSupply
+			targetBase.fuelSupply = math.max(0, targetBase.fuelSupply - amount)
+			drained = before - targetBase.fuelSupply
+			if targetIsland then
+				targetIsland:SetAttribute("FuelSupply", targetBase.fuelSupply)
+			end
+		elseif targetIsland then
+			local before = tonumber(targetIsland:GetAttribute("FuelSupply")) or 0
+			local after = math.max(0, before - amount)
+			targetIsland:SetAttribute("FuelSupply", after)
+			drained = before - after
+		end
+	elseif resource == "bullets" then
+		if targetBase then
+			local before = targetBase.bulletSupply
+			targetBase.bulletSupply = math.max(0, targetBase.bulletSupply - amount)
+			drained = before - targetBase.bulletSupply
+			if targetIsland then
+				targetIsland:SetAttribute("BulletSupply", targetBase.bulletSupply)
+			end
+		elseif targetIsland then
+			local before = tonumber(targetIsland:GetAttribute("BulletSupply")) or 0
+			local after = math.max(0, before - amount)
+			targetIsland:SetAttribute("BulletSupply", after)
+			drained = before - after
+		end
+	elseif resource == "bombs" then
+		if targetBase then
+			local before = targetBase.bombSupply
+			targetBase.bombSupply = math.max(0, targetBase.bombSupply - amount)
+			drained = before - targetBase.bombSupply
+			if targetIsland then
+				targetIsland:SetAttribute("BombSupply", targetBase.bombSupply)
+			end
+		elseif targetIsland then
+			local before = tonumber(targetIsland:GetAttribute("BombSupply")) or 0
+			local after = math.max(0, before - amount)
+			targetIsland:SetAttribute("BombSupply", after)
+			drained = before - after
+		end
+	end
+	if drained <= 0 then
+		return
+	end
+	if shooter and shooter ~= targetBase then
+		if resource == "fuel" then
+			shooter.fuelSupply += drained
+			shooter.island:SetAttribute("FuelSupply", shooter.fuelSupply)
+		elseif resource == "bullets" then
+			shooter.bulletSupply += drained
+			shooter.island:SetAttribute("BulletSupply", shooter.bulletSupply)
+		elseif resource == "bombs" then
+			shooter.bombSupply += drained
+			shooter.island:SetAttribute("BombSupply", shooter.bombSupply)
+		end
+	end
+end
+
+local function handleSiloHit(shooter: PlaneState?, hitPart: BasePart, isBombHit: boolean)
+	local targetBase = getStateByIslandPart(hitPart)
+	local targetIsland = getIslandRootFromPart(hitPart)
+	if not targetBase and not targetIsland then
+		return
+	end
+	local name = hitPart.Name
+	if name ~= "BlackSilo" and name ~= "RedSilo" and name ~= "SilverSilo" then
+		return
+	end
+	hitPart:SetAttribute("LastHitAt", workspace:GetServerTimeNow())
+	local drainFuel = isBombHit and BOMB_SILO_DRAIN_FUEL or GUN_SILO_DRAIN_FUEL
+	local drainBullets = isBombHit and BOMB_SILO_DRAIN_BULLETS or GUN_SILO_DRAIN_BULLETS
+	local drainBombs = isBombHit and BOMB_SILO_DRAIN_BOMBS or GUN_SILO_DRAIN_BOMBS
+	if name == "BlackSilo" then
+		applySiloDrain(shooter, targetBase, targetIsland, "fuel", drainFuel)
+	elseif name == "RedSilo" then
+		applySiloDrain(shooter, targetBase, targetIsland, "bombs", drainBombs)
+	elseif name == "SilverSilo" then
+		applySiloDrain(shooter, targetBase, targetIsland, "bullets", drainBullets)
+	end
 end
 
 local function isPlaneBodyInAutolockCone(shooter: PlaneState, targetBody: BasePart): boolean
@@ -1039,6 +1235,9 @@ local function fireGun(state: PlaneState)
 		endPos = cast.Position
 		damageHumanoidFromHit(cast.Instance, GUN_DAMAGE)
 		damagePlaneFromPart(cast.Instance, GUN_PLANE_DAMAGE)
+		if cast.Instance:IsA("BasePart") then
+			handleSiloHit(state, cast.Instance, false)
+		end
 		createImpactFx(cast.Position, Color3.fromRGB(255, 180, 70), 1.2, 0.1)
 	end
 
@@ -1047,7 +1246,7 @@ local function fireGun(state: PlaneState)
 	playSoundAt(origin, GUN_SOUND_ID, 0.3, 1.1, 170)
 end
 
-local function doBombExplosion(position: Vector3)
+local function doBombExplosion(position: Vector3, shooter: PlaneState?)
 	local explosion = Instance.new("Explosion")
 	explosion.Position = position
 	explosion.BlastRadius = 10
@@ -1078,6 +1277,9 @@ local function doBombExplosion(position: Vector3)
 			if planeState.planeHealth <= 0 then
 				destroyPlane(planeState)
 			end
+		end
+		if part:IsA("BasePart") then
+			handleSiloHit(shooter, part, true)
 		end
 	end
 end
@@ -1120,7 +1322,7 @@ local function dropBomb(state: PlaneState)
 			return
 		end
 		exploded = true
-		doBombExplosion(pos)
+		doBombExplosion(pos, state)
 		bomb:Destroy()
 	end
 
@@ -1290,18 +1492,36 @@ RunService.Heartbeat:Connect(function(dt)
 
 			local canRefuelHere = state.speed < 4 and isInRefuelZone(state, position) and state.fuel < MAX_FUEL
 			if canRefuelHere then
-				state.refueling = true
-				state.fuel = math.min(MAX_FUEL, state.fuel + REFUEL_PER_SECOND * dt)
+				local needFuel = MAX_FUEL - state.fuel
+				local transferFuel = math.min(needFuel, REFUEL_PER_SECOND * dt, state.fuelSupply)
+				if transferFuel > 0 then
+					state.refueling = true
+					state.fuel += transferFuel
+					state.fuelSupply -= transferFuel
+					state.island:SetAttribute("FuelSupply", state.fuelSupply)
+				end
 			end
 			local canRearmBombs = state.speed < 4 and isInRefuelZone(state, position) and state.bombs < MAX_BOMBS
 			if canRearmBombs then
-				state.refueling = true
-				state.bombs = math.min(MAX_BOMBS, state.bombs + BOMB_REARM_PER_SECOND * dt)
+				local needBombs = MAX_BOMBS - state.bombs
+				local transferBombs = math.min(needBombs, BOMB_REARM_PER_SECOND * dt, state.bombSupply)
+				if transferBombs > 0 then
+					state.refueling = true
+					state.bombs += transferBombs
+					state.bombSupply -= transferBombs
+					state.island:SetAttribute("BombSupply", state.bombSupply)
+				end
 			end
 			local canRearmBullets = state.speed < 4 and isInRefuelZone(state, position) and state.bullets < MAX_BULLETS
 			if canRearmBullets then
-				state.refueling = true
-				state.bullets = math.min(MAX_BULLETS, state.bullets + BULLET_REARM_PER_SECOND * dt)
+				local needBullets = MAX_BULLETS - state.bullets
+				local transferBullets = math.min(needBullets, BULLET_REARM_PER_SECOND * dt, state.bulletSupply)
+				if transferBullets > 0 then
+					state.refueling = true
+					state.bullets += transferBullets
+					state.bulletSupply -= transferBullets
+					state.island:SetAttribute("BulletSupply", state.bulletSupply)
+				end
 			end
 
 			if state.speed >= TAKEOFF_SPEED and canThrottle then
